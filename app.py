@@ -150,14 +150,113 @@ def _start_scheduler(app: Flask) -> None:
         )
 
 
+def _bootstrap_empty_sqlite(app: Flask) -> None:
+    """当直接启动服务且目标为全新空 SQLite 库时，自动建表并写入标准演示数据。"""
+    from datetime import datetime
+    from decimal import Decimal
+    from models.business import AlertRule, RiskAlert, TransferOrder, Vehicle
+    from models.monitor import GrainStock, RoadStatus, Warehouse, WarehouseRoad, WeatherAlert
+    from models.system import ApiConfig, AuditLog, SystemUser
+
+    db.create_all()
+    if Warehouse.query.first() is not None:
+        return
+
+    now = datetime.now()
+    warehouses = [
+        Warehouse(id=1, name="中原郑州一号中心储备库", address="河南省郑州市中牟县官渡粮食物流园8号", lng=Decimal("114.018500"), lat=Decimal("34.718600"), capacity=Decimal("50000.00"), type="中央储备库", current_temp=Decimal("31.80"), current_humidity=Decimal("68.50"), status="WARNING", is_active=True, manager_name="张建国"),
+        Warehouse(id=2, name="江淮合肥二号区域中转库", address="安徽省合肥市肥西县桃花工业园粮储路16号", lng=Decimal("117.168200"), lat=Decimal("31.792400"), capacity=Decimal("35000.00"), type="区域中转库", current_temp=Decimal("23.40"), current_humidity=Decimal("58.20"), status="NORMAL", is_active=True, manager_name="李明华"),
+        Warehouse(id=3, name="松嫩哈尔滨三号国家储备库", address="黑龙江省哈尔滨市双城区新兴仓储大道22号", lng=Decimal("126.308400"), lat=Decimal("45.376100"), capacity=Decimal("60000.00"), type="中央储备库", current_temp=Decimal("18.60"), current_humidity=Decimal("52.00"), status="NORMAL", is_active=True, manager_name="王志强"),
+    ]
+    db.session.add_all(warehouses)
+    db.session.flush()
+
+    u_admin = SystemUser(id=1, username="admin", real_name="系统管理员", role="admin", warehouse_id=None, status=1, created_at=now)
+    u_admin.set_password("admin123")
+    u_dispatch = SystemUser(id=2, username="dispatch", real_name="全局调度员", role="dispatch", warehouse_id=None, status=1, created_at=now)
+    u_dispatch.set_password("dispatch123")
+    u_wh = SystemUser(id=3, username="wh", real_name="郑州库管理员", role="wh", warehouse_id=1, status=1, created_at=now)
+    u_wh.set_password("wh123")
+    db.session.add_all([u_admin, u_dispatch, u_wh])
+    db.session.flush()
+
+    db.session.add_all([
+        GrainStock(id=1, warehouse_id=1, grain_type="小麦", quantity=Decimal("18500.00"), safe_threshold=Decimal("10000.00"), updated_at=now),
+        GrainStock(id=2, warehouse_id=1, grain_type="玉米", quantity=Decimal("4200.00"), safe_threshold=Decimal("5000.00"), updated_at=now),
+        GrainStock(id=3, warehouse_id=2, grain_type="稻谷", quantity=Decimal("14600.00"), safe_threshold=Decimal("8000.00"), updated_at=now),
+        GrainStock(id=4, warehouse_id=2, grain_type="小麦", quantity=Decimal("9800.00"), safe_threshold=Decimal("6000.00"), updated_at=now),
+        GrainStock(id=5, warehouse_id=3, grain_type="玉米", quantity=Decimal("24500.00"), safe_threshold=Decimal("12000.00"), updated_at=now),
+        GrainStock(id=6, warehouse_id=3, grain_type="大豆", quantity=Decimal("15200.00"), safe_threshold=Decimal("8000.00"), updated_at=now),
+    ])
+    db.session.add_all([
+        WeatherAlert(id=1, disaster_type="暴雨", level="红", region="河南省郑州市中牟县", content="预计未来6小时降水量将达100毫米以上，请重点做好防汛防潮。", effective_time=now, created_at=now),
+        WeatherAlert(id=2, disaster_type="大风", level="橙", region="安徽省合肥市肥西县", content="预计未来12小时出现8至9级阵风，干线运粮车辆注意避险。", effective_time=now, created_at=now),
+        WeatherAlert(id=3, disaster_type="暴雪", level="黄", region="黑龙江省哈尔滨市双城区", content="预计未来24小时降雪量达6毫米以上，注意高速通行安全。", effective_time=now, created_at=now),
+    ])
+    db.session.add_all([
+        RoadStatus(id=1, road_name="G30连霍高速(郑州-开封段)", status="封闭", severity=3, updated_at=now),
+        RoadStatus(id=2, road_name="G4京港澳高速(郑州南段)", status="拥堵", severity=2, updated_at=now),
+        RoadStatus(id=3, road_name="G40沪陕高速(合肥西段)", status="畅通", severity=0, updated_at=now),
+        RoadStatus(id=4, road_name="G1京哈高速(双城-哈尔滨段)", status="拥堵", severity=1, updated_at=now),
+    ])
+    db.session.flush()
+    db.session.add_all([
+        WarehouseRoad(id=1, warehouse_id=1, road_id=1),
+        WarehouseRoad(id=2, warehouse_id=1, road_id=2),
+        WarehouseRoad(id=3, warehouse_id=2, road_id=3),
+        WarehouseRoad(id=4, warehouse_id=3, road_id=4),
+    ])
+    db.session.add_all([
+        AlertRule(id=1, rule_name="全域粮仓高温高危预警", category="temp", warehouse_id=None, operator=">=", threshold=Decimal("30.00"), risk_level="高", trigger_count=3, duration_min=15, is_enabled=True),
+        AlertRule(id=2, rule_name="全域粮仓高湿防霉预警", category="humidity", warehouse_id=None, operator=">=", threshold=Decimal("70.00"), risk_level="中", trigger_count=2, duration_min=20, is_enabled=True),
+        AlertRule(id=3, rule_name="郑州一号库低库存安全预警", category="stock", warehouse_id=1, operator="<", threshold=Decimal("5000.00"), risk_level="中", trigger_count=1, duration_min=0, is_enabled=True),
+        AlertRule(id=4, rule_name="重大气象灾害橙红色预警", category="weather", warehouse_id=None, operator=">=", threshold=Decimal("2.00"), risk_level="高", trigger_count=1, duration_min=0, is_enabled=True),
+        AlertRule(id=5, rule_name="核心运粮干线封闭阻断预警", category="road", warehouse_id=None, operator=">=", threshold=Decimal("3.00"), risk_level="高", trigger_count=1, duration_min=10, is_enabled=True),
+        AlertRule(id=6, rule_name="全域库容超额高危预警", category="stock", warehouse_id=None, operator=">=", threshold=Decimal("100.00"), risk_level="高", trigger_count=1, duration_min=0, is_enabled=True),
+    ])
+    db.session.add_all([
+        ApiConfig(id=1, api_name="气象", base_url="https://api.weather.mock.local/v1/alerts", api_key="GS-WEATHER-KEY-2026", pull_interval_sec=300, connection_status="NORMAL", last_sync_at=now),
+        ApiConfig(id=2, api_name="交通", base_url="https://api.traffic.mock.local/v1/roads", api_key="GS-TRAFFIC-KEY-2026", pull_interval_sec=180, connection_status="NORMAL", last_sync_at=now),
+        ApiConfig(id=3, api_name="IoT", base_url="http://127.0.0.1:5000/api/v1/collect/iot", api_key="GS-IOT-TOKEN-2026", pull_interval_sec=30, connection_status="NORMAL", last_sync_at=now),
+        ApiConfig(id=4, api_name="GPS", base_url="http://127.0.0.1:5000/api/v1/collect/gps", api_key="GS-GPS-TOKEN-2026", pull_interval_sec=15, connection_status="NORMAL", last_sync_at=now),
+    ])
+    db.session.flush()
+    db.session.add_all([
+        RiskAlert(id=1, warehouse_id=1, rule_id=1, alert_type="粮仓高温超标", risk_level="高", metric_value="31.8℃ (连续3次超限)", status="PENDING", created_at=now),
+        RiskAlert(id=2, warehouse_id=1, rule_id=3, alert_type="玉米库存低于安全线", risk_level="中", metric_value="4200.00吨 < 5000.00吨", status="PENDING", created_at=now),
+        RiskAlert(id=3, warehouse_id=1, rule_id=5, alert_type="周边干线高速封闭", risk_level="高", metric_value="G30连霍高速(郑州-开封段) 封闭", status="CONFIRMED", handler_id=2, remark="已通知在途车辆改道G4辅线", confirmed_at=now, created_at=now),
+        RiskAlert(id=4, warehouse_id=2, rule_id=2, alert_type="仓房湿度偏高预警", risk_level="中", metric_value="72.4%", status="CONFIRMED", handler_id=2, remark="已开启除湿通风机组", confirmed_at=now, created_at=now),
+    ])
+    v1 = Vehicle(id=1, plate_number="豫A·88261", lng=Decimal("115.426800"), lat=Decimal("33.412900"), driving_status="行驶中", order_id=None, updated_at=now)
+    v2 = Vehicle(id=2, plate_number="皖A·61905", lng=Decimal("117.168200"), lat=Decimal("31.792400"), driving_status="空闲", order_id=None, updated_at=now)
+    v3 = Vehicle(id=3, plate_number="黑A·30918", lng=Decimal("126.308400"), lat=Decimal("45.376100"), driving_status="停靠", order_id=None, updated_at=now)
+    db.session.add_all([v1, v2, v3])
+    db.session.flush()
+    db.session.add_all([
+        TransferOrder(id=1, from_warehouse_id=2, to_warehouse_id=1, grain_type="玉米", quantity=Decimal("1200.00"), vehicle_id=1, status="运输中", creator_id=2, created_at=now),
+        TransferOrder(id=2, from_warehouse_id=3, to_warehouse_id=1, grain_type="玉米", quantity=Decimal("1500.00"), vehicle_id=3, status="待执行", creator_id=2, created_at=now),
+        TransferOrder(id=3, from_warehouse_id=1, to_warehouse_id=2, grain_type="小麦", quantity=Decimal("800.00"), vehicle_id=2, status="已完成", creator_id=2, created_at=now),
+        TransferOrder(id=4, from_warehouse_id=2, to_warehouse_id=3, grain_type="稻谷", quantity=Decimal("500.00"), vehicle_id=None, status="已作废", creator_id=2, created_at=now),
+    ])
+    db.session.flush()
+    v1.order_id = 1
+    db.session.add(
+        AuditLog(user_id=1, username="admin", role="admin", action="初始化本地演示库", endpoint="SYSTEM", params="{}", result="code=200, msg=success", created_at=now)
+    )
+    db.session.commit()
+    logger.info("检测到全新空 SQLite 数据库，已自动建表并写入演示数据（admin/dispatch/wh）")
+
+
 def _ensure_compat_schema(app: Flask) -> None:
-    """应用仅执行可重复的增量扩展，不重建或覆盖任何现有业务表。"""
+    """应用仅执行可重复的增量扩展，不重建或覆盖任何现有业务表；空 SQLite 自动初始化演示库。"""
     from models.business import TransferRequest
 
     with app.app_context():
         inspector = inspect(db.engine)
         if not inspector.has_table("t_warehouse"):
-            # 新环境由 init.sql/部署脚本负责初始建表，不能在半初始化状态下创建业务表。
+            if db.engine.dialect.name == "sqlite":
+                _bootstrap_empty_sqlite(app)
+            # MySQL 等生产/外部库仍由 init.sql 负责初始建表，避免半初始化写入。
             return
 
         warehouse_columns = {

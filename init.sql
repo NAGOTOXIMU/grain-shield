@@ -16,6 +16,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TABLE IF EXISTS `t_audit_log`;
 DROP TABLE IF EXISTS `t_api_config`;
+DROP TABLE IF EXISTS `t_transfer_request`;
 DROP TABLE IF EXISTS `t_risk_alert`;
 DROP TABLE IF EXISTS `t_alert_rule`;
 DROP TABLE IF EXISTS `t_transfer_order`;
@@ -43,6 +44,7 @@ CREATE TABLE `t_warehouse` (
   `current_temp`     DECIMAL(5, 2)  NULL     COMMENT '当前仓温(℃)',
   `current_humidity` DECIMAL(5, 2)  NULL     COMMENT '当前湿度(%)',
   `status`           VARCHAR(20)    NOT NULL DEFAULT 'NORMAL' COMMENT '运行状态(NORMAL/WARNING/DANGER)',
+  `is_active`        TINYINT(1)     NOT NULL DEFAULT 1 COMMENT '是否启用: 1启用 0停用',
   `manager_name`     VARCHAR(50)    NOT NULL COMMENT '负责人姓名',
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='粮库节点档案与实时环境表';
@@ -250,6 +252,44 @@ ALTER TABLE `t_vehicle`
   FOREIGN KEY (`order_id`) REFERENCES `t_transfer_order` (`id`) ON DELETE SET NULL;
 
 -- ----------------------------------------------------------------------------
+-- 10b. 粮库转运申请表 (t_transfer_request)
+-- ----------------------------------------------------------------------------
+CREATE TABLE `t_transfer_request` (
+  `id`                INT            NOT NULL AUTO_INCREMENT COMMENT '申请主键ID',
+  `from_warehouse_id` INT            NULL     COMMENT '供粮粮库ID(审批后指定)',
+  `to_warehouse_id`   INT            NOT NULL COMMENT '申请补库粮库ID',
+  `grain_type`        VARCHAR(50)    NOT NULL COMMENT '粮食品种',
+  `quantity`          DECIMAL(12, 2) NOT NULL COMMENT '申请数量(吨)',
+  `status`            VARCHAR(20)    NOT NULL DEFAULT '待审批' COMMENT '状态(待审批/已批准/已驳回)',
+  `creator_id`        INT            NOT NULL COMMENT '申请人ID',
+  `reviewer_id`       INT            NULL     COMMENT '审批人ID',
+  `order_id`          INT            NULL     COMMENT '审批生成的调拨单ID',
+  `review_note`       VARCHAR(500)   NULL     COMMENT '审批意见/驳回原因',
+  `created_at`        DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `reviewed_at`       DATETIME       NULL     COMMENT '审批时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_transfer_request_order_id` (`order_id`),
+  KEY `idx_transfer_request_from_wh` (`from_warehouse_id`),
+  KEY `idx_transfer_request_to_wh` (`to_warehouse_id`),
+  KEY `idx_transfer_request_status` (`status`),
+  KEY `idx_transfer_request_creator_id` (`creator_id`),
+  KEY `idx_transfer_request_created_at` (`created_at`),
+  CONSTRAINT `fk_transfer_request_from_wh`
+    FOREIGN KEY (`from_warehouse_id`) REFERENCES `t_warehouse` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_transfer_request_to_wh`
+    FOREIGN KEY (`to_warehouse_id`) REFERENCES `t_warehouse` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_transfer_request_creator`
+    FOREIGN KEY (`creator_id`) REFERENCES `t_system_user` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_transfer_request_reviewer`
+    FOREIGN KEY (`reviewer_id`) REFERENCES `t_system_user` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_transfer_request_order`
+    FOREIGN KEY (`order_id`) REFERENCES `t_transfer_order` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `ck_transfer_request_status` CHECK (`status` IN ('待审批', '已批准', '已驳回')),
+  CONSTRAINT `ck_transfer_request_diff_warehouse` CHECK (`from_warehouse_id` IS NULL OR `from_warehouse_id` <> `to_warehouse_id`),
+  CONSTRAINT `ck_transfer_request_quantity_pos` CHECK (`quantity` > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='粮库转运申请及调度审批记录';
+
+-- ----------------------------------------------------------------------------
 -- 11. 外部数据源配置表 (t_api_config)
 -- ----------------------------------------------------------------------------
 CREATE TABLE `t_api_config` (
@@ -357,8 +397,8 @@ INSERT INTO `t_api_config`
 VALUES
   (1, '气象', 'https://api.weather.mock.local/v1/alerts',  'GS-WEATHER-KEY-2026', 300, 'NORMAL', '2026-11-30 15:00:00'),
   (2, '交通', 'https://api.traffic.mock.local/v1/roads',   'GS-TRAFFIC-KEY-2026', 180, 'NORMAL', '2026-11-30 15:00:00'),
-  (3, 'IoT',  'http://127.0.0.1:5000/api/v1/ingest/iot',   'GS-IOT-TOKEN-2026',    30, 'NORMAL', '2026-11-30 15:05:00'),
-  (4, 'GPS',  'http://127.0.0.1:5000/api/v1/ingest/gps',   'GS-GPS-TOKEN-2026',    15, 'NORMAL', '2026-11-30 15:05:00');
+  (3, 'IoT',  'http://127.0.0.1:5000/api/v1/collect/iot',  'GS-IOT-TOKEN-2026',    30, 'NORMAL', '2026-11-30 15:05:00'),
+  (4, 'GPS',  'http://127.0.0.1:5000/api/v1/collect/gps',  'GS-GPS-TOKEN-2026',    15, 'NORMAL', '2026-11-30 15:05:00');
 
 -- 9) 4 条历史与待处理风险告警工单
 INSERT INTO `t_risk_alert`

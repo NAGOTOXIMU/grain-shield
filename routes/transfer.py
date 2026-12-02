@@ -65,7 +65,9 @@ def get_stocks():
     except TransferBusinessError as exc:
         return fail(msg=exc.message, code=exc.code)
 
-    query = GrainStock.query.join(Warehouse, GrainStock.warehouse_id == Warehouse.id)
+    query = GrainStock.query.join(Warehouse, GrainStock.warehouse_id == Warehouse.id).filter(
+        Warehouse.is_active.is_(True)
+    )
 
     if role == "wh":
         if current_wh_id is None:
@@ -246,8 +248,8 @@ def create_stock():
         return fail(msg=exc.message, code=exc.code)
 
     warehouse = db.session.get(Warehouse, wh_id)
-    if warehouse is None:
-        return fail(msg="指定的粮库不存在", code=400)
+    if warehouse is None or not warehouse.is_active:
+        return fail(msg="指定的粮库不存在或已停用", code=400)
 
     if warehouse.capacity is not None and Decimal(str(warehouse.capacity)) > Decimal("0"):
         cap_dec = Decimal(str(warehouse.capacity))
@@ -343,7 +345,9 @@ def update_stock(stock_id: int):
         return fail(msg=exc.message, code=exc.code)
 
     target_wh = db.session.get(Warehouse, target_wh_id)
-    if target_wh is not None and target_wh.capacity is not None and Decimal(str(target_wh.capacity)) > Decimal("0"):
+    if target_wh is None or not target_wh.is_active:
+        return fail(msg="所属粮库不存在或已停用，禁止修改库存", code=400)
+    if target_wh.capacity is not None and Decimal(str(target_wh.capacity)) > Decimal("0"):
         cap_dec = Decimal(str(target_wh.capacity))
         if Decimal(str(new_safe_threshold)) > cap_dec:
             return fail(
@@ -397,6 +401,8 @@ def post_stock_movement(stock_id: int):
         return fail(msg="库存记录不存在", code=404)
     if stock.warehouse_id != g.current_warehouse_id:
         return fail(msg="粮库负责人仅能登记所辖粮库的出入库", code=403)
+    if stock.warehouse is None or not stock.warehouse.is_active:
+        return fail(msg="所辖粮库已停用，禁止登记出入库", code=400)
 
     movement_type = str(payload.get("movement_type") or "").strip().upper()
     if movement_type not in ("IN", "OUT"):

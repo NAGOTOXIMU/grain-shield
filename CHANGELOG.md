@@ -40,3 +40,5 @@
 ## 5. 仓库公开化与环境隔离
 
 - 收敛 `config.py` 默认密钥与数据库密码占位符，补充 `.env.example` 与 `.gitignore`，忽略 `.env`、本地 SQLite 数据库文件、缓存目录与压缩包。
+- 同步更新 `init.sql` 补齐 `t_warehouse.is_active` 字段、`t_transfer_request` 表及 IoT/GPS 采集路径；`app.py` 在检测到全新空 SQLite 数据库时自动建表并写入演示数据，确保克隆后可直接运行。
+- 补齐已停用粮库（`is_active=False`）的库存新增、修改、出入库拦截及库存列表过滤。
