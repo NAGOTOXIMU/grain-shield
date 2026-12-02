@@ -885,14 +885,18 @@ def create_rule():
         return fail("预警规则保存失败，请检查规则名称唯一性及参数约束", code=400)
 
     _refresh_enabled_rules_cache()
-    if rule.is_enabled and rule.category == "stock":
+    triggered_alerts: List[Dict[str, Any]] = []
+    if rule.is_enabled:
         try:
-            from services.alert_engine import evaluate_all_warehouses_capacity
+            from services.alert_engine import evaluate_rule_across_warehouses
 
-            evaluate_all_warehouses_capacity()
+            triggered_alerts = evaluate_rule_across_warehouses(rule.id)
         except Exception:
-            logger.warning("新建规则后即时评估库容超额失败", exc_info=True)
-    return ok(_serialize_rule(rule), msg="预警规则创建成功")
+            logger.warning("新建规则后即时全库巡检失败", exc_info=True)
+    resp_data = _serialize_rule(rule)
+    resp_data["triggered_count"] = len(triggered_alerts)
+    resp_data["triggered_alerts"] = triggered_alerts
+    return ok(resp_data, msg="预警规则创建成功")
 
 
 @auth_sys_bp.route("/rules/<int:rule_id>", methods=["PUT"])
@@ -986,14 +990,18 @@ def update_rule(rule_id: int):
         return fail("预警规则更新失败，请检查规则名称唯一性及参数约束", code=400)
 
     _refresh_enabled_rules_cache()
-    if rule.is_enabled and rule.category == "stock":
+    triggered_alerts: List[Dict[str, Any]] = []
+    if rule.is_enabled:
         try:
-            from services.alert_engine import evaluate_all_warehouses_capacity
+            from services.alert_engine import evaluate_rule_across_warehouses
 
-            evaluate_all_warehouses_capacity()
+            triggered_alerts = evaluate_rule_across_warehouses(rule.id)
         except Exception:
-            logger.warning("更新规则后即时评估库容超额失败", exc_info=True)
-    return ok(_serialize_rule(rule), msg="预警规则更新成功")
+            logger.warning("更新规则后即时全库巡检失败", exc_info=True)
+    resp_data = _serialize_rule(rule)
+    resp_data["triggered_count"] = len(triggered_alerts)
+    resp_data["triggered_alerts"] = triggered_alerts
+    return ok(resp_data, msg="预警规则更新成功")
 
 
 @auth_sys_bp.route("/rules/<int:rule_id>", methods=["DELETE"])

@@ -156,18 +156,26 @@ def _update_warehouse_status(warehouse_id: int, risk_level: str) -> None:
         warehouse.status = "WARNING"
 
 
-CAPACITY_RULE_KEYWORDS = ("超额", "使用率", "库容", "爆仓", "满仓", "超容")
+CAPACITY_RATE_EXPLICIT_KEYWORDS = ("使用率", "库容", "占比", "百分比", "%")
+CAPACITY_OVERAGE_KEYWORDS = ("超额", "爆仓", "满仓", "超容")
 
 
 def _is_capacity_rate_rule(rule: Dict[str, Any]) -> bool:
-    """判断一条 stock 规则是否表示按库容使用率(%)进行超额比对。"""
+    """判断一条 stock 规则是否按库容使用率(%)比对。
+
+    - 名称含「使用率/库容/占比/百分比/%」：任意比较运算符（含 <、<=、>、>=）均按库容使用率(%)比对；
+    - 名称含「超额/爆仓/满仓/超容」且运算符为 > / >=：按库容使用率(%)比对；
+    - 其余 stock 规则：按库存吨数比对。
+    """
     if rule.get("category") != "stock":
         return False
-    op = str(rule.get("operator") or "").strip()
-    if op not in (">", ">="):
-        return False
     name = str(rule.get("rule_name") or "")
-    return any(kw in name for kw in CAPACITY_RULE_KEYWORDS)
+    if any(kw in name for kw in CAPACITY_RATE_EXPLICIT_KEYWORDS):
+        return True
+    op = str(rule.get("operator") or "").strip()
+    if op in (">", ">=") and any(kw in name for kw in CAPACITY_OVERAGE_KEYWORDS):
+        return True
+    return False
 
 
 def _compute_warehouse_capacity_snapshot(warehouse_id: int) -> Optional[Tuple[Decimal, Decimal, Decimal]]:
@@ -190,12 +198,16 @@ def _compute_warehouse_capacity_snapshot(warehouse_id: int) -> Optional[Tuple[De
 def evaluate_warehouse_metrics(
     warehouse_id: int,
     metrics: Dict[str, Any],
+    target_rule_id: Optional[int] = None,
+    immediate: bool = False,
 ) -> List[Dict[str, Any]]:
     """对指定粮库的实时指标执行预警规则评估、防抖计数与抑制去重。
 
     参数:
         warehouse_id: 粮库 ID
         metrics: 指标字典，键可包含 temp / humidity / stock / weather / road / capacity_rate
+        target_rule_id: 可选，若指定则仅评估该条规则（用于新建/修改规则后的定向即时巡检）
+        immediate: 可选，若为 True 则跳过连续防抖累计直接判定（用于规则保存巡检与人工离散库存变更）
 
     返回:
         本次评估新生成的风险告警 dict 列表
@@ -223,6 +235,14 @@ def evaluate_warehouse_metrics(
         if not rule.get("is_enabled", True):
             continue
 
+        try:
+            rule_id = int(rule["id"])
+        except (KeyError, ValueError, TypeError):
+            continue
+
+        if target_rule_id is not None and rule_id != int(target_rule_id):
+            continue
+
         rule_wh_id = rule.get("warehouse_id")
         if rule_wh_id is not None:
             try:
@@ -242,11 +262,6 @@ def evaluate_warehouse_metrics(
         threshold_dec = _to_decimal(rule.get("threshold"))
         if threshold_dec is None:
             logger.warning("预警规则阈值无效，已跳过: rule=%r", rule)
-            continue
-
-        try:
-            rule_id = int(rule["id"])
-        except (KeyError, ValueError, TypeError):
             continue
 
         operator = str(rule.get("operator", "")).strip()
@@ -293,13 +308,13 @@ def evaluate_warehouse_metrics(
             continue
 
         # 2. 超标：累加连续超标次数（防抖）
-        # 对低频人工录入导致的库容超额风险，一旦超出库容即视为严重事故直接触发，避免因防抖次数漏报
+        # 对库容使用率风险及规则即时巡检/人工离散变更，命中即直接触发，避免因防抖次数漏报
         try:
             trigger_count = max(1, int(rule.get("trigger_count") or 1))
         except (ValueError, TypeError):
             trigger_count = 1
 
-        if is_cap_rule:
+        if immediate or is_cap_rule:
             current_count = trigger_count
         else:
             current_count = cache.incr(debounce_key, 1, ttl=DEBOUNCE_CACHE_TTL)
@@ -371,7 +386,7 @@ def evaluate_warehouse_metrics(
 
 
 def evaluate_all_warehouses_capacity() -> List[Dict[str, Any]]:
-    """对全部启用粮库即时评估库存/库容超额风险规则（用于新建或修改超额规则后的即时巡检）。"""
+    """对全部启用粮库即时评估库存/库容超额风险规则（兼容旧调用入口）。"""
     active_warehouses = Warehouse.query.filter(Warehouse.is_active.is_(True)).all()
     all_triggered: List[Dict[str, Any]] = []
     for wh in active_warehouses:
@@ -382,6 +397,86 @@ def evaluate_all_warehouses_capacity() -> List[Dict[str, Any]]:
         all_triggered.extend(
             evaluate_warehouse_metrics(wh.id, {"capacity_rate": float(rate_pct)})
         )
+    return all_triggered
+
+
+WEATHER_LEVEL_SCORE = {"黄": 1, "橙": 2, "红": 3}
+
+
+def evaluate_rule_across_warehouses(rule_id: int) -> List[Dict[str, Any]]:
+    """新建、修改或重新启用预警规则后，对适用启用粮库的当前实时数据立即巡检该规则。
+
+    覆盖全部 5 个监测维度（temp / humidity / stock / weather / road），
+    仅针对 target_rule_id 评估，避免重复触发其他旧规则。
+    """
+    from models.monitor import GrainStock, RoadStatus, WarehouseRoad, WeatherAlert
+
+    rule = db.session.get(AlertRule, rule_id)
+    if rule is None or not rule.is_enabled:
+        return []
+
+    wh_query = Warehouse.query.filter(Warehouse.is_active.is_(True))
+    if rule.warehouse_id is not None:
+        wh_query = wh_query.filter(Warehouse.id == rule.warehouse_id)
+    warehouses = wh_query.order_by(Warehouse.id.asc()).all()
+    if not warehouses:
+        return []
+
+    category = rule.category
+    all_weather = WeatherAlert.query.order_by(WeatherAlert.created_at.desc()).all() if category == "weather" else []
+
+    all_triggered: List[Dict[str, Any]] = []
+    for wh in warehouses:
+        metrics: Dict[str, Any] = {}
+        if category == "temp":
+            if wh.current_temp is not None:
+                metrics["temp"] = float(wh.current_temp)
+        elif category == "humidity":
+            if wh.current_humidity is not None:
+                metrics["humidity"] = float(wh.current_humidity)
+        elif category == "stock":
+            stocks = GrainStock.query.filter_by(warehouse_id=wh.id).all()
+            if stocks:
+                metrics["stock"] = [
+                    {"grain_type": s.grain_type, "quantity": float(s.quantity or 0)}
+                    for s in stocks
+                ]
+            snap = _compute_warehouse_capacity_snapshot(wh.id)
+            if snap is not None:
+                _, _, rate_pct = snap
+                metrics["capacity_rate"] = float(rate_pct)
+        elif category == "weather":
+            addr = f"{wh.address or ''} {wh.name or ''}"
+            scores = []
+            for wa in all_weather:
+                region = str(wa.region or "").strip()
+                if region and (region in addr or any(seg in addr for seg in (region[:2], region[:3]) if len(seg) >= 2)):
+                    sc = WEATHER_LEVEL_SCORE.get(str(wa.level or "").strip(), 0)
+                    if sc > 0:
+                        scores.append(sc)
+            if scores:
+                metrics["weather"] = max(scores)
+        elif category == "road":
+            roads = (
+                RoadStatus.query.join(WarehouseRoad, WarehouseRoad.road_id == RoadStatus.id)
+                .filter(WarehouseRoad.warehouse_id == wh.id)
+                .all()
+            )
+            if roads:
+                metrics["road"] = max(int(r.severity or 0) for r in roads)
+
+        if not metrics:
+            continue
+
+        all_triggered.extend(
+            evaluate_warehouse_metrics(
+                wh.id,
+                metrics,
+                target_rule_id=rule.id,
+                immediate=True,
+            )
+        )
+
     return all_triggered
 
 

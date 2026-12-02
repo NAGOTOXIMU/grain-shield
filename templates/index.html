@@ -5038,7 +5038,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
       moduleStage.innerHTML =
         '<div style="' + S.wrap + '">' +
           '<div style="' + S.toolbar + '">' +
-            '<div style="' + S.notice + 'margin:0;flex:1;">规则保存后自动刷新缓存并立即巡检库容超额；规则名称包含「超额 / 使用率 / 库容」且维度为 stock 时，阈值按库容使用率(%)比对（如 &gt;= 100）。</div>' +
+            '<div style="' + S.notice + 'margin:0;flex:1;">规则保存或启用后将自动刷新缓存并立即巡检全部启用粮库（覆盖温度、湿度、库存、气象、道路）；名称含「使用率 / 库容 / 占比 / %」或超额类 stock 规则按库容使用率(%)比对，其余 stock 规则按吨数比对。</div>' +
             '<div style="' + S.toolbarLeft + '">' +
               '<button type="button" id="mRuleCapPresetBtn" style="' + S.btnGhost + '">＋ 超额风险规则</button>' +
               '<button type="button" id="mRuleAddBtn" style="' + S.btn + '">＋ 新增规则</button>' +
@@ -5084,8 +5084,9 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
       moduleStage.querySelectorAll('[data-enable-rule]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var id = Number(btn.getAttribute('data-enable-rule'));
-          apiFetch('/api/v1/rules/' + id, { method: 'PUT', body: { is_enabled: true } }).then(function () {
-            toast('规则已启用并刷新缓存');
+          apiFetch('/api/v1/rules/' + id, { method: 'PUT', body: { is_enabled: true } }).then(function (r) {
+            var cnt = (r && r.data && Number(r.data.triggered_count)) || 0;
+            toast(cnt > 0 ? ('规则已启用，即时触发 ' + cnt + ' 条风险告警') : '规则已启用并完成全库巡检（当前无新增超标）');
             renderRulesModule();
             syncAllMapData(false);
           }).catch(function () {});
@@ -5119,8 +5120,10 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
       return apiFetch(isEdit ? ('/api/v1/rules/' + r.id) : '/api/v1/rules', {
         method: isEdit ? 'PUT' : 'POST',
         body: body
-      }).then(function () {
-        toast(isEdit ? '预警规则已更新并即时评估' : '预警规则已创建并即时评估');
+      }).then(function (resp) {
+        var cnt = (resp && resp.data && Number(resp.data.triggered_count)) || 0;
+        var verb = isEdit ? '已更新' : '已创建';
+        toast(cnt > 0 ? ('预警规则' + verb + '，即时触发 ' + cnt + ' 条风险告警') : ('预警规则' + verb + '并完成全库巡检（当前无新增超标）'));
         renderRulesModule();
         syncAllMapData(false);
       });

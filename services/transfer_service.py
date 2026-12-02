@@ -141,11 +141,24 @@ def _parse_datetime(
 
 
 def _notify_stock_alert_engine(warehouse_id: int, stock_quantity: float) -> None:
-    """库存变动后尝试触发风险预警引擎（延迟导入，容错不阻断主交易）。"""
+    """库存变动后立即触发风险预警引擎评估该粮库全部分品种库存及库容使用率。"""
     try:
         from services.alert_engine import evaluate_warehouse_metrics
 
-        evaluate_warehouse_metrics(warehouse_id, {"stock": float(stock_quantity)})
+        stocks = GrainStock.query.filter_by(warehouse_id=warehouse_id).all()
+        stock_payload = (
+            [
+                {"grain_type": s.grain_type, "quantity": float(s.quantity or 0)}
+                for s in stocks
+            ]
+            if stocks
+            else float(stock_quantity)
+        )
+        evaluate_warehouse_metrics(
+            warehouse_id,
+            {"stock": stock_payload},
+            immediate=True,
+        )
     except ImportError:
         pass
     except Exception as exc:
