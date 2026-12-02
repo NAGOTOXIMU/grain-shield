@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# 敏感环境变量与本地密钥（保留示例模板）
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# 本地数据库与运行产物
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.pid
+instance/
+
+# 压缩包与编辑器配置
+*.zip
+*.7z
+*.tar.gz
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
