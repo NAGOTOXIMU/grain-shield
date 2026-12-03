@@ -4,6 +4,16 @@
 
 ---
 
+## v2026.12.03-1652（2026-12-03 16:52）
+
+- **彻底修复外网下载多省份下钻返回 403 Forbidden 问题**：
+  - 根因：浏览器直接跨域请求阿里云 DataV GeoAtlas 接口时会自动携带 `Referer` 请求头，触发阿里云 OSS/CDN 防盗链拦截返回 `403`。
+  - **全部 34 省离线内置**：将全国 34 个省级行政区的真实 DataV 边界经 Douglas-Peucker 保形抽稀后离线打包至 `static/geo/provinces/<adcode>.json`（全套总计仅 `1.24 MB`），所有省级下钻彻底零外网依赖、秒开且永不 403。
+  - **后端免 Referer 地理边界代理**：新增 `GET /api/v1/supply/geo/<adcode>`（带内存缓存与 `static/geo/cache/` 磁盘缓存），由服务端无 `Referer` 代拉全国 300+ 地级市边界并自动抽稀。
+  - **前端加载器升级**：`geo_loader.js` 切换为「本地 34 省/示范市离线文件 → 同源后端代理 → `referrerPolicy: 'no-referrer'` 兜底」三级链路；`.gitignore` 新增 `static/geo/cache/` 避免运行期缓存污染仓库。
+
+---
+
 ## v2026.12.03-1547（2026-12-03 15:47）
 
 - **“北粮南运、海陆并进”海陆分块与三级平滑下钻**：

@@ -1,9 +1,10 @@
 import logging
 
-from flask import Blueprint, request
+from flask import Blueprint, Response, request
 
 from services.supply_service import (
     SupplyBusinessError,
+    get_geo_boundary_by_adcode,
     get_supply_map_data,
     plan_supply_routes,
     search_supply_routes,
@@ -94,3 +95,18 @@ def supply_simulate_risk():
     except SupplyBusinessError as exc:
         return fail(msg=exc.message, code=exc.code)
     return ok(data=data, msg=msg)
+
+
+@supply_chain_bp.route("/geo/<adcode>", methods=["GET"])
+def supply_geo_boundary(adcode: str):
+    """
+    免 Referer 地理边界代理接口：优先命中本地 34 省离线包或磁盘缓存，
+    缺失的市级边界由服务端代拉阿里云 DataV GeoAtlas 并抽稀缓存，彻底消除浏览器 403。
+    """
+    try:
+        geo_text = get_geo_boundary_by_adcode(adcode)
+    except SupplyBusinessError as exc:
+        return fail(msg=exc.message, code=exc.code)
+    resp = Response(geo_text, status=200, mimetype="application/json")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp

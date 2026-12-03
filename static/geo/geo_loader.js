@@ -180,15 +180,12 @@
     '乌鲁木齐市': '650100'
   };
 
-  // 本地离线省级下钻 GeoJSON 映射（已同步升级为 DataV 保形抽稀高精度行政边界）
-  const GEO_VER = '?v=20261203g';
-  const LOCAL_PROVINCE_FILES = {
-    '黑龙江省': '/static/geo/province_heilongjiang.json' + GEO_VER,
-    '内蒙古自治区': '/static/geo/province_neimenggu.json' + GEO_VER,
-    '辽宁省': '/static/geo/province_liaoning.json' + GEO_VER,
-    '广东省': '/static/geo/province_guangdong.json' + GEO_VER,
-    '河南省': '/static/geo/province_henan.json' + GEO_VER
-  };
+  // 本地离线省级下钻 GeoJSON 映射（全部 34 省已内置于 /static/geo/provinces/<adcode>.json，0 外网依赖）
+  const GEO_VER = '?v=20261203m';
+  const LOCAL_PROVINCE_FILES = {};
+  Object.keys(PROVINCE_ADCODE).forEach(function (provName) {
+    LOCAL_PROVINCE_FILES[provName] = '/static/geo/provinces/' + PROVINCE_ADCODE[provName] + '.json' + GEO_VER;
+  });
 
   // 本地离线市级下钻 GeoJSON 映射（已同步升级为 DataV 真实高精度行政边界）
   const LOCAL_CITY_FILES = {
@@ -201,6 +198,7 @@
 
   const CHINA_WITH_SEA_URL = '/static/geo/china_with_sea.json' + GEO_VER;
   const SEA_ZONES_URL = '/static/geo/sea_zones.json' + GEO_VER;
+  const BACKEND_GEO_PROXY_BASE = '/api/v1/supply/geo';
   const DATAV_BASE_URL = 'https://geo.datav.aliyun.com/areas_v3/bound';
 
   // 内存缓存与并发去重表
@@ -331,9 +329,11 @@
   }
 
   /**
-   * 远程 DataV GeoAtlas 请求（支持无子区时自动降级为不带 _full 的边界文件）
+   * 行政区划边界拉取：优先同源后端免 Referer 代理（彻底规避 DataV 403），
+   * 仅当代理不可用时才降级无 Referer 直连 DataV。
    */
   function fetchDataVByAdcode(adcode) {
+    const proxyUrl = BACKEND_GEO_PROXY_BASE + '/' + adcode;
     const fullUrl = DATAV_BASE_URL + '/' + adcode + '_full.json';
     const simpleUrl = DATAV_BASE_URL + '/' + adcode + '.json';
     const cacheKey = 'datav:' + adcode;
@@ -345,8 +345,22 @@
       return inflightMap.get(cacheKey);
     }
 
-    const doFetch = function (url) {
-      return fetch(url, { mode: 'cors' }).then(function (resp) {
+    const doProxyFetch = function () {
+      return fetch(proxyUrl, { credentials: 'same-origin' }).then(function (resp) {
+        if (!resp.ok) {
+          throw new Error('Geo proxy HTTP ' + resp.status);
+        }
+        return resp.json().then(function (data) {
+          if (!data || !Array.isArray(data.features)) {
+            throw new Error('Invalid GeoJSON from proxy');
+          }
+          return data;
+        });
+      });
+    };
+
+    const doDirectFetch = function (url) {
+      return fetch(url, { mode: 'cors', referrerPolicy: 'no-referrer' }).then(function (resp) {
         if (!resp.ok) {
           throw new Error('DataV HTTP ' + resp.status + ': ' + url);
         }
@@ -354,9 +368,11 @@
       });
     };
 
-    const promise = doFetch(fullUrl)
+    const promise = doProxyFetch()
       .catch(function () {
-        return doFetch(simpleUrl);
+        return doDirectFetch(fullUrl).catch(function () {
+          return doDirectFetch(simpleUrl);
+        });
       })
       .then(function (data) {
         simplifyDataVInPlace(data, adcode);

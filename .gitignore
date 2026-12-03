@@ -26,6 +26,7 @@ env/
 *.log
 *.pid
 instance/
+static/geo/cache/
 
 # 压缩包与编辑器配置
 *.zip

@@ -2846,3 +2846,127 @@ def search_supply_routes(
         "destination": dest_pt,
         "is_pair_query": bool(origin_pt and dest_pt),
     }
+
+
+# ============================================================================
+# 5. 免 Referer 地理边界代理与离线缓存 (GET /api/v1/supply/geo/<adcode>)
+# ============================================================================
+_GEO_MEMORY_CACHE: Dict[str, str] = {}
+
+
+def _simplify_ring_fast(ring: Any, eps: float) -> Any:
+    if not isinstance(ring, list) or len(ring) <= 20:
+        return ring
+    out = [[round(float(ring[0][0]), 4), round(float(ring[0][1]), 4)]]
+    prev = ring[0]
+    eps2 = eps * eps
+    for pt in ring[1:-1]:
+        dx = float(pt[0]) - float(prev[0])
+        dy = float(pt[1]) - float(prev[1])
+        if dx * dx + dy * dy >= eps2:
+            out.append([round(float(pt[0]), 4), round(float(pt[1]), 4)])
+            prev = pt
+    last = [round(float(ring[-1][0]), 4), round(float(ring[-1][1]), 4)]
+    out.append(last)
+    if len(out) < 4:
+        return [[round(float(p[0]), 4), round(float(p[1]), 4)] for p in ring]
+    return out
+
+
+def _simplify_geojson_payload(data: Dict[str, Any], adcode: str) -> Dict[str, Any]:
+    eps = 0.012 if adcode.endswith("0000") else 0.004
+    features = []
+    for f in data.get("features") or []:
+        props = f.get("properties") or {}
+        clean_props = {
+            k: props[k]
+            for k in ("adcode", "name", "center", "centroid", "level", "childrenNum", "subFeatureIndex")
+            if k in props
+        }
+        geom = f.get("geometry") or {}
+        gtype = geom.get("type")
+        coords = geom.get("coordinates")
+        if gtype == "Polygon" and isinstance(coords, list):
+            coords = [_simplify_ring_fast(r, eps) for r in coords]
+        elif gtype == "MultiPolygon" and isinstance(coords, list):
+            coords = [[_simplify_ring_fast(r, eps) for r in poly] for poly in coords]
+        features.append(
+            {"type": "Feature", "properties": clean_props, "geometry": {"type": gtype, "coordinates": coords}}
+        )
+    return {"type": "FeatureCollection", "features": features}
+
+
+def get_geo_boundary_by_adcode(adcode: str) -> str:
+    """
+    获取指定 6 位行政区划代码的 GeoJSON 字符串：
+    1. 优先读内存缓存；
+    2. 再读本地离线资产 static/geo/provinces/<adcode>.json 或运行期缓存 static/geo/cache/<adcode>.json；
+    3. 未命中时由服务端免 Referer 拉取阿里云 DataV GeoAtlas，抽稀并缓存，彻底规避浏览器跨域 403。
+    """
+    import json
+    import os
+    import urllib.request
+
+    code = str(adcode or "").strip()
+    if not re.fullmatch(r"\d{6}", code):
+        raise SupplyBusinessError("行政区划代码必须为 6 位数字", code=400)
+
+    if code in _GEO_MEMORY_CACHE:
+        return _GEO_MEMORY_CACHE[code]
+
+    base_geo_dir = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "static", "geo")
+    )
+    local_candidates = (
+        os.path.join(base_geo_dir, "provinces", f"{code}.json"),
+        os.path.join(base_geo_dir, "cache", f"{code}.json"),
+    )
+    for fp in local_candidates:
+        if os.path.isfile(fp):
+            try:
+                with open(fp, "r", encoding="utf-8") as fh:
+                    text = fh.read()
+                if text and text.lstrip().startswith("{"):
+                    _GEO_MEMORY_CACHE[code] = text
+                    return text
+            except OSError:
+                pass
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+    }
+    urls = (
+        f"https://geo.datav.aliyun.com/areas_v3/bound/{code}_full.json",
+        f"https://geo.datav.aliyun.com/areas_v3/bound/{code}.json",
+    )
+    raw_data: Optional[Dict[str, Any]] = None
+    last_err: Optional[Exception] = None
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                raw_data = json.loads(resp.read().decode("utf-8"))
+                break
+        except Exception as exc:
+            last_err = exc
+            continue
+
+    if raw_data is None:
+        logger.warning("拉取行政区边界失败 (adcode=%s): %s", code, last_err)
+        raise SupplyBusinessError(f"暂无法获取行政区 {code} 的边界数据，请稍后重试", code=502)
+
+    simplified = _simplify_geojson_payload(raw_data, code)
+    payload_text = json.dumps(simplified, ensure_ascii=False, separators=(",", ":"))
+    _GEO_MEMORY_CACHE[code] = payload_text
+
+    # 异步落盘缓存至 static/geo/cache/（不影响主流程）
+    try:
+        cache_dir = os.path.join(base_geo_dir, "cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(os.path.join(cache_dir, f"{code}.json"), "w", encoding="utf-8") as fh:
+            fh.write(payload_text)
+    except OSError:
+        pass
+
+    return payload_text
