@@ -29,6 +29,7 @@
 - 全局调度员：`dispatch` / `dispatch123`
 - 粮库负责人：`wh` / `wh123`（默认绑定 1 号粮库）
 
-## 版本修改记录
+## 文档索引
 
-详见 [CHANGELOG.md](./CHANGELOG.md)。
+- 系统概述：[SYSTEM_OVERVIEW.md](./SYSTEM_OVERVIEW.md)
+- 版本修改记录：[CHANGELOG.md](./CHANGELOG.md)
