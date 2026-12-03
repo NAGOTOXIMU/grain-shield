@@ -12,13 +12,15 @@ from flask import Flask
 
 
 def register_blueprints(app: Flask) -> None:
-    """集中注册四个业务模块蓝图。"""
+    """集中注册全部业务模块蓝图。"""
     from routes.alert import alert_bp
     from routes.auth_sys import auth_sys_bp
     from routes.collect import collect_bp
+    from routes.supply_chain import supply_chain_bp
     from routes.transfer import transfer_bp
 
     app.register_blueprint(auth_sys_bp, url_prefix="/api/v1")
     app.register_blueprint(collect_bp, url_prefix="/api/v1/collect")
     app.register_blueprint(alert_bp, url_prefix="/api/v1/alerts")
     app.register_blueprint(transfer_bp, url_prefix="/api/v1")
+    app.register_blueprint(supply_chain_bp, url_prefix="/api/v1/supply")

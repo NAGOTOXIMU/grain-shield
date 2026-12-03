@@ -1,6 +1,7 @@
+import json
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from extensions import db
 
@@ -208,4 +209,151 @@ class WarehouseRoad(db.Model):
             "id": self.id,
             "warehouse_id": self.warehouse_id,
             "road_id": self.road_id,
+        }
+
+
+class TransportRoute(db.Model):
+    """6b. 供应链运输干线表 (t_transport_route)"""
+
+    __tablename__ = "t_transport_route"
+    __table_args__ = (
+        db.CheckConstraint(
+            "mode IN ('海运', '铁路', '公路')",
+            name="ck_transport_route_mode",
+        ),
+        db.CheckConstraint(
+            "level IN ('国级', '省级', '市县级')",
+            name="ck_transport_route_level",
+        ),
+        db.CheckConstraint(
+            "status IN ('NORMAL', 'CONGESTED', 'BLOCKED')",
+            name="ck_transport_route_status",
+        ),
+        db.CheckConstraint(
+            "base_hours >= 0",
+            name="ck_transport_route_base_hours_nonneg",
+        ),
+        {"comment": "北粮南运海陆运输干线表"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    route_name = db.Column(db.String(120), nullable=False, index=True, comment="干线/航线名称")
+    mode = db.Column(db.String(20), nullable=False, index=True, comment="运输方式: 海运/铁路/公路")
+    level = db.Column(db.String(20), nullable=False, index=True, comment="线路级别: 国级/省级/市县级")
+    start_node = db.Column(db.String(100), nullable=False, comment="起点节点名称")
+    end_node = db.Column(db.String(100), nullable=False, comment="终点节点名称")
+    path_coords = db.Column(db.Text, nullable=False, comment="JSON经纬度坐标数组")
+    pass_regions = db.Column(
+        db.String(500),
+        nullable=False,
+        default="",
+        comment="逗号分隔的途经省/市/县/海域名称",
+    )
+    status = db.Column(
+        db.String(20),
+        nullable=False,
+        default="NORMAL",
+        index=True,
+        comment="干线状态: NORMAL/CONGESTED/BLOCKED",
+    )
+    base_hours = db.Column(
+        db.Numeric(8, 2),
+        nullable=False,
+        default=0,
+        comment="基础运输耗时(小时)",
+    )
+    risk_source = db.Column(db.String(255), nullable=True, comment="当前风险来源说明")
+
+    def parsed_coords(self) -> List[List[float]]:
+        """将 path_coords JSON 字符串解析为经纬度二维数组。"""
+        if not self.path_coords:
+            return []
+        try:
+            data = json.loads(self.path_coords)
+            if isinstance(data, list):
+                return data
+        except (TypeError, ValueError):
+            pass
+        return []
+
+    def parsed_pass_regions(self) -> List[str]:
+        """将逗号分隔的途经区域解析为去空白列表。"""
+        if not self.pass_regions:
+            return []
+        return [item.strip() for item in self.pass_regions.split(",") if item.strip()]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "route_name": self.route_name,
+            "mode": self.mode,
+            "level": self.level,
+            "start_node": self.start_node,
+            "end_node": self.end_node,
+            "path_coords": self.parsed_coords(),
+            "pass_regions": self.pass_regions,
+            "pass_regions_list": self.parsed_pass_regions(),
+            "status": self.status,
+            "base_hours": _to_float(self.base_hours),
+            "risk_source": self.risk_source,
+        }
+
+
+class RegionRisk(db.Model):
+    """6c. 陆域/海域气象风险表 (t_region_risk)"""
+
+    __tablename__ = "t_region_risk"
+    __table_args__ = (
+        db.CheckConstraint(
+            "region_type IN ('PROVINCE', 'CITY', 'COUNTY', 'SEA', 'SUB_SEA')",
+            name="ck_region_risk_type",
+        ),
+        db.CheckConstraint(
+            "risk_level IN ('无', '黄', '橙', '红')",
+            name="ck_region_risk_level",
+        ),
+        {"comment": "陆域与海域气象风险状态表"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    region_name = db.Column(db.String(100), nullable=False, index=True, comment="区域/海域名称")
+    parent_region = db.Column(db.String(100), nullable=True, index=True, comment="上级区域名称")
+    region_type = db.Column(
+        db.String(20),
+        nullable=False,
+        index=True,
+        comment="区域类型: PROVINCE/CITY/COUNTY/SEA/SUB_SEA",
+    )
+    risk_type = db.Column(
+        db.String(30),
+        nullable=False,
+        default="无",
+        comment="气象风险类型: 台风/暴雨/大雾/暴雪/大风/无",
+    )
+    risk_level = db.Column(
+        db.String(10),
+        nullable=False,
+        default="无",
+        comment="预警等级: 无/黄/橙/红",
+    )
+    risk_desc = db.Column(db.String(500), nullable=True, comment="风险详情描述")
+    is_active = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=db.false(),
+        index=True,
+        comment="风险是否处于激活状态",
+    )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "region_name": self.region_name,
+            "parent_region": self.parent_region,
+            "region_type": self.region_type,
+            "risk_type": self.risk_type,
+            "risk_level": self.risk_level,
+            "risk_desc": self.risk_desc,
+            "is_active": bool(self.is_active),
         }

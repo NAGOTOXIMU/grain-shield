@@ -233,6 +233,13 @@ class TransferOrder(db.Model):
         index=True,
         comment="待执行/运输中/已完成/已作废",
     )
+    transport_mode = db.Column(
+        db.String(20),
+        nullable=False,
+        default="自动匹配",
+        server_default="自动匹配",
+        comment="自动匹配/铁路/海运/公路",
+    )
     creator_id = db.Column(
         db.Integer,
         db.ForeignKey("t_system_user.id", ondelete="RESTRICT"),
@@ -260,6 +267,7 @@ class TransferOrder(db.Model):
             "quantity": _to_float(self.quantity),
             "vehicle_id": self.vehicle_id,
             "status": self.status,
+            "transport_mode": self.transport_mode or "自动匹配",
             "creator_id": self.creator_id,
             "created_at": _fmt_dt(self.created_at),
         }

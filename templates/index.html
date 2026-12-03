@@ -2445,6 +2445,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     { key: 'warehouses', label: '粮库信息管理', group: 'workspace', icon: 'warehouse' },
     { key: 'stocks', label: '库存管理', group: 'workspace', icon: 'stock' },
     { key: 'transfers', label: '粮食调拨管理', group: 'workspace', icon: 'transfer' },
+    { key: 'supply_planner', label: '供应链路径与海域规划', group: 'workspace', icon: 'planner' },
     { key: 'rules', label: '预警规则配置', group: 'system', icon: 'rules', adminOnly: true },
     { key: 'sources', label: '数据接口管理', group: 'system', icon: 'source', adminOnly: true },
     { key: 'users', label: '用户权限管理', group: 'system', icon: 'users', adminOnly: true },
@@ -2459,6 +2460,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     warehouse: '<path d="M3 21h18"></path><path d="M5.5 21V8.2L12 4.2l6.5 4V21"></path><path d="M9.2 21v-6.1h5.6V21"></path>',
     stock: '<path d="M4 8.2 12 4l8 4.2-8 4.2-8-4.2Z"></path><path d="M4 8.2v7.6L12 20l8-4.2V8.2"></path><path d="M12 12.4V20"></path>',
     transfer: '<path d="M4 8h12"></path><path d="m13 5 3 3-3 3"></path><path d="M20 16H8"></path><path d="m11 13-3 3 3 3"></path>',
+    planner: '<circle cx="6" cy="6" r="2.2"></circle><circle cx="18" cy="18" r="2.2"></circle><path d="M8.2 6h5.3a3.5 3.5 0 0 1 0 7h-3a3.5 3.5 0 0 0 0 7h5.3"></path>',
     rules: '<path d="M4 7h10"></path><path d="M18 7h2"></path><path d="M4 17h4"></path><path d="M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle>',
     source: '<path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2"></path>',
     users: '<circle cx="9" cy="8" r="3"></circle><path d="M3.5 19c.4-3.5 2.5-5.3 5.5-5.3s5.1 1.8 5.5 5.3"></path><path d="M16 5.5a3 3 0 0 1 0 5.8"></path><path d="M17.2 13.7c2.1.5 3.3 2.2 3.6 4.8"></path>',
@@ -2493,7 +2495,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     alerts: { keyword: '', risk_level: '', status: '' },
     warehouses: { keyword: '', status: '', include_inactive: false },
     stocks: { keyword: '', grain_type: '' },
-    transfers: { tab: 'orders', keyword: '', status: '', reqStatus: '' },
+    transfers: { tab: 'orders', keyword: '', status: '', transportMode: '', direction: '', reqStatus: '' },
     logs: { keyword: '', log_type: 'all', date: '' }
   };
 
@@ -2512,7 +2514,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     uiFilterState.alerts = { keyword: '', risk_level: '', status: '' };
     uiFilterState.warehouses = { keyword: '', status: '', include_inactive: false };
     uiFilterState.stocks = { keyword: '', grain_type: '' };
-    uiFilterState.transfers = { tab: 'orders', keyword: '', status: '', reqStatus: '' };
+    uiFilterState.transfers = { tab: 'orders', keyword: '', status: '', transportMode: '', direction: '', reqStatus: '' };
     uiFilterState.logs = { keyword: '', log_type: 'all', date: '' };
   }
 
@@ -2985,6 +2987,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
   var dragDistance = 0;
 
   mapWrap.addEventListener('pointerdown', function (event) {
+    if (event.target && event.target.closest && event.target.closest('#gsSupplyEcharts, #gsDrillAmap')) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     var point = pointInViewBox(event);
     drag = {
@@ -3002,6 +3005,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
   });
 
   mapWrap.addEventListener('pointermove', function (event) {
+    if (!drag && event.target && event.target.closest && event.target.closest('#gsSupplyEcharts, #gsDrillAmap')) return;
     if (drag) {
       dragDistance = Math.max(dragDistance, Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY));
       var point = pointInViewBox(event);
@@ -3038,6 +3042,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
   });
 
   mapWrap.addEventListener('wheel', function (event) {
+    if (event.target && event.target.closest && event.target.closest('#gsSupplyEcharts, #gsDrillAmap')) return;
     event.preventDefault();
     var point = pointInViewBox(event);
     var worldX = (point.x - view.x) / view.k;
@@ -3120,17 +3125,49 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     return html;
   }
 
+  function formatWanTons(num) {
+    var n = Number(num) || 0;
+    if (n >= 10000) return (n / 10000).toFixed(2) + '万吨';
+    return Math.round(n).toLocaleString('zh-CN') + '吨';
+  }
+
   function inventoryTooltip(name) {
-    if (!warehousesInProvince(name).length) return '<div class="tt-none">暂无库存数据</div>';
+    var list = warehousesInProvince(name);
+    if (!list.length) return '<div class="tt-none">暂无库存数据</div>';
     var rawPercent = inventoryPercent(name);
     var isOver = rawPercent > 100;
     var barWidth = isOver ? 100 : clamp(rawPercent, 0, 100);
-    if (isOver) {
-      return '<div class="tt-kv"><span>库存占库容</span><b style="color:var(--risk-high);">超额<em>(&gt;100%)</em></b></div>' +
-        '<div class="tt-meter"><i style="width:100%;background:var(--risk-high);"></i></div>';
-    }
-    return '<div class="tt-kv"><span>库存占库容</span><b>' + barWidth + '<em>%</em></b></div>' +
-      '<div class="tt-meter"><i style="width:' + barWidth + '%"></i></div>';
+    var provInv = totalInventory(name);
+    var provCap = totalCapacity(name);
+
+    var headHtml = isOver
+      ? '<div class="tt-kv"><span>全省合计占库容</span><b style="color:var(--risk-high);">超额<em>(&gt;100%)</em></b></div>' +
+        '<div class="tt-meter"><i style="width:100%;background:var(--risk-high);"></i></div>'
+      : '<div class="tt-kv"><span>全省合计占库容</span><b>' + barWidth + '<em>%</em></b></div>' +
+        '<div class="tt-meter"><i style="width:' + barWidth + '%"></i></div>';
+
+    var subMeta = '<div style="display:flex;justify-content:space-between;font-size:10.5px;opacity:.72;margin-top:4px;">' +
+      '<span>总存 ' + formatWanTons(provInv) + '</span><span>总容 ' + formatWanTons(provCap) + '（' + list.length + '座）</span></div>';
+
+    var perWhHtml = '<div style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(255,255,255,.12);display:flex;flex-direction:column;gap:6px;">' +
+      list.slice(0, 6).map(function (w) {
+        var u = formatUsageDisplay(w.inventory, w.capacity);
+        var pctColor = u.isOver ? '#f87171' : (u.rawPct >= 85 ? '#fbbf24' : '#6ee7b7');
+        var barBg = u.isOver ? '#ef4444' : (u.rawPct >= 85 ? '#f59e0b' : 'var(--accent)');
+        return '<div style="font-size:11px;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:165px;">' + esc(w.name) + '</span>' +
+            '<b style="color:' + pctColor + ';font-size:11px;white-space:nowrap;">' + (u.isOver ? '超额' : (u.rawPct + '%')) + '</b>' +
+          '</div>' +
+          '<div class="tt-meter" style="height:3.5px;margin-top:3px;"><i style="width:' + u.barWidth + '%;background:' + barBg + ';"></i></div>' +
+          '<div style="display:flex;justify-content:space-between;font-size:10px;opacity:.68;margin-top:2px;">' +
+            '<span>存 ' + formatWanTons(w.inventory) + '</span><span>容 ' + formatWanTons(w.capacity) + '</span>' +
+          '</div>' +
+        '</div>';
+      }).join('') +
+      '</div>';
+
+    return headHtml + subMeta + perWhHtml;
   }
 
   function transportTooltip(name) {
@@ -3363,6 +3400,12 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     if (mode === 'depots') renderDepots();
     if (mode === 'transport') renderTransport();
     syncModeButtons();
+    if (window.GrainShieldDrilldown && window.GrainShieldDrilldown.getState().initialized) {
+      var useSupplyLayer = (mode === null || mode === 'weather');
+      window.GrainShieldDrilldown.setVisible(useSupplyLayer);
+      window.GrainShieldDrilldown.setWeatherMode(mode === 'weather');
+      if (mapSvg) mapSvg.style.opacity = useSupplyLayer ? '0' : '1';
+    }
   }
 
   function syncModeButtons() {
@@ -3603,6 +3646,15 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
   function handleModule(key) {
     var module = moduleByKey(key);
     if (!module) return;
+    if (key === 'supply_planner') {
+      closeAllPanels();
+      if (window.GrainShieldAmapPlanner && typeof window.GrainShieldAmapPlanner.open === 'function') {
+        window.GrainShieldAmapPlanner.open();
+      } else {
+        toast('供应链路径与海域规划模块正在加载，请稍后重试');
+      }
+      return;
+    }
     if (!currentUser) {
       requireLogin();
       return;
@@ -4739,51 +4791,84 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     activeInlineModal = overlay;
   }
 
-  /* ---- 模块 4：粮食调拨管理 (transfers：应急调拨单 + 新版补库申请/审批流) ---- */
+  /* ---- 模块 4：粮食调拨管理 (transfers：应急调拨单 + 路线检索联动 + 补库申请/审批流) ---- */
+  function fmtTransportMode(m) {
+    if (m === '铁路' || m === '货运铁路') return '货运铁路';
+    if (m === '公路' || m === '高级国道') return '高级国道';
+    if (m === '海运') return '海运';
+    return '自动匹配';
+  }
+  function notifySupplyMapTransferChanged() {
+    window.dispatchEvent(new CustomEvent('gs:transfer-changed'));
+    if (window.GrainShieldDrilldown && typeof window.GrainShieldDrilldown.refresh === 'function') {
+      window.GrainShieldDrilldown.refresh();
+    }
+  }
   function renderTransfersModule() {
     var tab = uiFilterState.transfers.tab || 'orders';
     var trKw = uiFilterState.transfers.keyword || '';
     var trStatus = uiFilterState.transfers.status || '';
+    var trMode = uiFilterState.transfers.transportMode || '';
+    var trDir = uiFilterState.transfers.direction || '';
     var isDispatch = currentUser && currentUser.role === 'dispatch';
     var isWh = currentUser && currentUser.role === 'wh';
+    var myWhId = currentUser && currentUser.warehouse_id !== null && currentUser.warehouse_id !== undefined ? Number(currentUser.warehouse_id) : null;
 
     var trParams = new URLSearchParams();
     if (trKw) trParams.set('keyword', trKw);
     if (trStatus) trParams.set('status', trStatus);
+    if (trMode) trParams.set('transport_mode', trMode);
+    if (trDir) trParams.set('direction', trDir);
+
+    var routeSearchPromise = Promise.resolve({ data: { items: [], is_pair_query: false } });
+    if (tab === 'orders' && trKw) {
+      var rsParams = new URLSearchParams();
+      rsParams.set('keyword', trKw);
+      if (isWh && myWhId) rsParams.set('from_warehouse_id', String(myWhId));
+      if (trMode && trMode !== '自动匹配') rsParams.set('mode', trMode);
+      routeSearchPromise = apiFetch('/api/v1/supply/routes/search?' + rsParams.toString(), { silent: true })
+        .catch(function () { return { data: { items: [], is_pair_query: false } }; });
+    }
 
     return Promise.all([
       apiFetch('/api/v1/transfers' + (trParams.toString() ? '?' + trParams.toString() : '')),
       apiFetch('/api/v1/transfers/requests'),
-      apiFetch('/api/v1/warehouses', { silent: true }).catch(function () { return { data: { items: [] } }; })
+      apiFetch('/api/v1/warehouses', { silent: true }).catch(function () { return { data: { items: [] } }; }),
+      routeSearchPromise
     ]).then(function (results) {
       stateCache.transfers = (results[0].data && results[0].data.items) || [];
       stateCache.transferRequests = (results[1].data && results[1].data.items) || [];
       var activeWarehouses = (results[2].data && results[2].data.items) || [];
+      var matchedRouteData = (results[3] && results[3].data) || { items: [] };
+      var matchedCorridors = (matchedRouteData.items || []).filter(function (it) { return it && !it.is_transfer_order; });
 
       var pendingReqCount = stateCache.transferRequests.filter(function (r) { return r.status === '待审批'; }).length;
 
       var bodyHtml = '';
       if (tab === 'orders') {
-        var myWhId = currentUser && currentUser.warehouse_id !== null ? Number(currentUser.warehouse_id) : null;
         var rowsHtml = stateCache.transfers.length ? stateCache.transfers.map(function (o, i) {
           var pill = o.status === '已完成' ? 'ok' : (o.status === '已作废' ? 'warn' : 'watch');
           var canDepart = isWh && myWhId !== null && myWhId === Number(o.from_warehouse_id);
           var canReceive = isDispatch || (isWh && myWhId !== null && myWhId === Number(o.to_warehouse_id));
+          var isActiveOrder = o.status === '待执行' || o.status === '运输中';
+          var locateBtn = isActiveOrder
+            ? '<button type="button" data-tr-locate="' + o.id + '" style="' + S.linkBtn + 'margin-right:6px;">地图路线</button>'
+            : '';
           var ops = '';
           if (o.status === '待执行') {
             if (canDepart) {
-              ops = '<button type="button" data-tr-go="' + o.id + '" style="' + S.linkBtn + 'font-weight:600;">发车</button>';
+              ops = locateBtn + '<button type="button" data-tr-go="' + o.id + '" style="' + S.linkBtn + 'font-weight:600;">发车</button>';
             } else if (isDispatch) {
-              ops = '<span style="color:var(--muted);font-size:11px;margin-right:6px;">待调出库发车</span>' +
+              ops = locateBtn + '<span style="color:var(--muted);font-size:11px;margin-right:6px;">待发车</span>' +
                 '<button type="button" data-tr-cancel="' + o.id + '" style="' + S.linkDanger + '">作废</button>';
             } else {
-              ops = '<span style="color:var(--muted);font-size:11px;">待调出库发车</span>';
+              ops = locateBtn + '<span style="color:var(--muted);font-size:11px;">待调出库发车</span>';
             }
           } else if (o.status === '运输中') {
             if (canReceive) {
-              ops = '<button type="button" data-tr-done="' + o.id + '" style="' + S.linkBtn + 'font-weight:600;">签收完成</button>';
+              ops = locateBtn + '<button type="button" data-tr-done="' + o.id + '" style="' + S.linkBtn + 'font-weight:600;">签收完成</button>';
             } else {
-              ops = '<span style="color:var(--muted);font-size:11px;">运输在途</span>';
+              ops = locateBtn + '<span style="color:var(--muted);font-size:11px;">运输在途</span>';
             }
           } else {
             ops = '<span style="color:var(--muted);font-size:11px;">' + esc(o.creator_name || '-') + '</span>';
@@ -4794,28 +4879,67 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
             '<td>' + esc(o.to_warehouse_name || ('粮库#' + o.to_warehouse_id)) + '</td>' +
             '<td>' + esc(o.grain_type) + '</td>' +
             '<td class="num-cell">' + fmtNum(o.quantity) + '</td>' +
+            '<td>' + esc(fmtTransportMode(o.transport_mode)) + '</td>' +
             '<td class="num-cell">' + esc(o.created_at || '-') + '</td>' +
             '<td><span class="status-pill ' + pill + '">' + esc(o.status) + '</span></td>' +
             '<td>' + ops + '</td>' +
           '</tr>';
-        }).join('') : '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:26px;">暂无符合条件的应急调拨单据</td></tr>';
+        }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:26px;">暂无符合条件的应急调拨单据</td></tr>';
+
+        var corridorCardHtml = '';
+        if (trKw && matchedCorridors.length) {
+          var pairHint = matchedRouteData.is_pair_query && matchedRouteData.origin && matchedRouteData.destination
+            ? ('（已自动匹配：' + esc(matchedRouteData.origin.label) + ' → ' + esc(matchedRouteData.destination.label) + '）')
+            : '';
+          corridorCardHtml =
+            '<div style="margin-bottom:10px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface-2);">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;font-size:12px;">' +
+                '<b style="color:var(--title);">可达货运通道匹配' + pairHint + '</b>' +
+                '<span style="color:var(--muted);font-size:11px;">点击可在主地图聚焦或进入规划台</span>' +
+              '</div>' +
+              '<div style="display:flex;flex-wrap:wrap;gap:7px;">' +
+                matchedCorridors.slice(0, 6).map(function (c, cIdx) {
+                  var isBlk = String(c.status || '').toUpperCase() === 'BLOCKED';
+                  var stStyle = isBlk ? 'color:#dc2626;border-color:rgba(220,38,38,.45);' : 'color:var(--title);border-color:var(--line-strong);';
+                  return '<button type="button" data-tr-corridor-idx="' + cIdx + '" style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;border:1px solid;background:var(--surface);cursor:pointer;font-size:11.5px;' + stStyle + '">' +
+                    '<span>' + esc(c.route_name) + '</span>' +
+                    '<span style="opacity:.75;font-size:10.5px;">' + esc(fmtTransportMode(c.mode)) + ' · ' + esc(c.base_hours || '-') + 'h' + (isBlk ? ' · 局部受阻' : ' · 畅通') + '</span>' +
+                  '</button>';
+                }).join('') +
+              '</div>' +
+            '</div>';
+        }
 
         bodyHtml =
           '<div style="' + S.toolbar + '">' +
             '<div style="' + S.toolbarLeft + '">' +
-              '<input id="mTrKw" placeholder="搜索调用批次号(TR...)/粮库/品种" value="' + esc(trKw) + '" style="' + S.input + 'width:230px;">' +
+              '<input id="mTrKw" placeholder="搜索城市/起止库/批次（如：武汉、郑州 武汉）" value="' + esc(trKw) + '" style="' + S.input + 'width:265px;">' +
               '<select id="mTrStatus" style="' + S.select + '">' +
                 '<option value="">全部执行状态</option>' +
                 ['待执行', '运输中', '已完成', '已作废'].map(function (st) { return '<option value="' + st + '"' + (trStatus === st ? ' selected' : '') + '>' + st + '</option>'; }).join('') +
               '</select>' +
+              '<select id="mTrMode" style="' + S.select + '">' +
+                '<option value="">全部运输方式</option>' +
+                [['自动匹配', '自动匹配'], ['铁路', '货运铁路'], ['海运', '海运'], ['公路', '高级国道']].map(function (m) {
+                  return '<option value="' + m[0] + '"' + (trMode === m[0] ? ' selected' : '') + '>' + m[1] + '</option>';
+                }).join('') +
+              '</select>' +
+              (isWh ? (
+                '<select id="mTrDir" style="' + S.select + '">' +
+                  '<option value="">全部流向</option>' +
+                  '<option value="out"' + (trDir === 'out' ? ' selected' : '') + '>本库调出</option>' +
+                  '<option value="in"' + (trDir === 'in' ? ' selected' : '') + '>本库调入</option>' +
+                '</select>'
+              ) : '') +
               '<button type="button" id="mTrSearchBtn" style="' + S.btnGhost + '">筛选</button>' +
               '<button type="button" id="mTrResetBtn" style="' + S.btnGhost + '">重置</button>' +
             '</div>' +
           '</div>' +
-          '<div style="' + S.notice + '">权限与流转规则：全局调度员负责建单与作废（未发车需填原因）；<b>发车由调出粮库负责人执行</b>；签收完成由调入粮库负责人或全局调度员执行，已发车单据禁止直接作废。</div>' +
+          corridorCardHtml +
+          '<div style="' + S.notice + '">权限与流转规则：全局调度员负责建单与作废；<b>发车由调出粮库负责人执行</b>；签收由调入粮库负责人或全局调度员执行。活跃调拨单将自动同步至主地图「在途调拨」图层。</div>' +
           '<div style="' + S.tableBox + '">' +
-            '<table class="warehouse-table" style="min-width:860px;">' +
-              '<thead><tr><th>调用批次号</th><th>调出粮库</th><th>调入粮库</th><th>品种</th><th>数量（吨）</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead>' +
+            '<table class="warehouse-table" style="min-width:960px;">' +
+              '<thead><tr><th>调用批次号</th><th>调出粮库</th><th>调入粮库</th><th>品种</th><th>数量（吨）</th><th>运输方式</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead>' +
               '<tbody>' + rowsHtml + '</tbody>' +
             '</table>' +
           '</div>';
@@ -4872,18 +4996,52 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
         $('mTrSearchBtn').addEventListener('click', function () {
           uiFilterState.transfers.keyword = $('mTrKw').value.trim();
           uiFilterState.transfers.status = $('mTrStatus').value;
+          uiFilterState.transfers.transportMode = $('mTrMode') ? $('mTrMode').value : '';
+          uiFilterState.transfers.direction = $('mTrDir') ? $('mTrDir').value : '';
           renderTransfersModule();
         });
         $('mTrResetBtn').addEventListener('click', function () {
           uiFilterState.transfers.keyword = '';
           uiFilterState.transfers.status = '';
+          uiFilterState.transfers.transportMode = '';
+          uiFilterState.transfers.direction = '';
           renderTransfersModule();
         });
         $('mTrKw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('mTrSearchBtn').click(); });
         $('mTrStatus').addEventListener('change', function () { $('mTrSearchBtn').click(); });
+        if ($('mTrMode')) $('mTrMode').addEventListener('change', function () { $('mTrSearchBtn').click(); });
+        if ($('mTrDir')) $('mTrDir').addEventListener('change', function () { $('mTrSearchBtn').click(); });
       }
 
+      moduleStage.querySelectorAll('[data-tr-locate]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var oid = Number(btn.getAttribute('data-tr-locate'));
+          if (typeof closeWorkWindow === 'function') closeWorkWindow();
+          if (window.GrainShieldDrilldown && typeof window.GrainShieldDrilldown.focusTransferOrder === 'function') {
+            window.GrainShieldDrilldown.focusTransferOrder(oid);
+          }
+        });
+      });
+
+      moduleStage.querySelectorAll('[data-tr-corridor-idx]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var idx = Number(btn.getAttribute('data-tr-corridor-idx'));
+          var picked = matchedCorridors[idx];
+          if (!picked) return;
+          if (typeof closeWorkWindow === 'function') closeWorkWindow();
+          if (window.GrainShieldDrilldown && typeof window.GrainShieldDrilldown.searchRoutes === 'function') {
+            window.GrainShieldDrilldown.searchRoutes(trKw);
+          }
+        });
+      });
+
       var whOpts = activeWarehouses.map(function (w) { return { value: String(w.id), label: w.name + ' (ID:' + w.id + ')' }; });
+      var tmOpts = [
+        { value: '自动匹配', label: '自动匹配（按干线最优）' },
+        { value: '铁路', label: '货运铁路' },
+        { value: '海运', label: '海运' },
+        { value: '公路', label: '高级国道' }
+      ];
 
       if ($('mTrCreateOrderBtn')) {
         $('mTrCreateOrderBtn').addEventListener('click', function () {
@@ -4893,7 +5051,8 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
             { name: 'from_warehouse_id', label: '调出粮库', type: 'select', value: fromDef, options: whOpts, required: true },
             { name: 'to_warehouse_id', label: '调入粮库', type: 'select', value: toDef, options: whOpts, required: true },
             { name: 'grain_type', label: '粮食品种', type: 'select', value: '玉米', options: ['小麦', '稻谷', '玉米', '大豆'], required: true },
-            { name: 'quantity', label: '调拨数量（吨）', type: 'number', step: '0.01', value: '200', required: true }
+            { name: 'quantity', label: '调拨数量（吨）', type: 'number', step: '0.01', value: '200', required: true },
+            { name: 'transport_mode', label: '运输方式', type: 'select', value: '自动匹配', options: tmOpts, required: false }
           ], function (vals) {
             return apiFetch('/api/v1/transfers', {
               method: 'POST',
@@ -4901,13 +5060,15 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
                 from_warehouse_id: Number(vals.from_warehouse_id),
                 to_warehouse_id: Number(vals.to_warehouse_id),
                 grain_type: vals.grain_type,
-                quantity: Number(vals.quantity)
+                quantity: Number(vals.quantity),
+                transport_mode: vals.transport_mode || '自动匹配'
               }
             }).then(function () {
-              toast('调拨单创建成功，供粮仓库存已锁定扣减');
+              toast('调拨单创建成功，地图已同步生成调拨路线');
               uiFilterState.transfers.tab = 'orders';
               renderTransfersModule();
               syncAllMapData(false);
+              notifySupplyMapTransferChanged();
             });
           });
         });
@@ -4938,6 +5099,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
             toast('调拨单已发车进入「运输中」');
             renderTransfersModule();
             syncAllMapData(false);
+            notifySupplyMapTransferChanged();
           }).catch(function () {});
         });
       });
@@ -4949,6 +5111,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
             toast('调拨单已签收完成，调入仓已入账');
             renderTransfersModule();
             syncAllMapData(false);
+            notifySupplyMapTransferChanged();
           }).catch(function () {});
         });
       });
@@ -4966,6 +5129,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
               toast('调拨单已作废，供粮仓库存已回补');
               renderTransfersModule();
               syncAllMapData(false);
+              notifySupplyMapTransferChanged();
             });
           }, '确认作废');
         });
@@ -4978,15 +5142,17 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
           var srcOpts = whOpts.filter(function (o) { return !req || Number(o.value) !== req.to_warehouse_id; });
           openInlineFormModal('审批通过补库申请（' + fmtReqCode(id) + '）', [
             { name: 'from_warehouse_id', label: '指定供粮粮库', type: 'select', value: srcOpts[0] ? srcOpts[0].value : '', options: srcOpts, required: true },
+            { name: 'transport_mode', label: '运输方式', type: 'select', value: '自动匹配', options: tmOpts, required: false },
             { name: 'review_note', label: '审批意见（选填）', value: '同意调拨补库', placeholder: '选填调度说明' }
           ], function (vals) {
             return apiFetch('/api/v1/transfers/requests/' + id + '/approve', {
               method: 'POST',
-              body: { from_warehouse_id: Number(vals.from_warehouse_id), review_note: vals.review_note }
+              body: { from_warehouse_id: Number(vals.from_warehouse_id), transport_mode: vals.transport_mode || '自动匹配', review_note: vals.review_note }
             }).then(function (r) {
               toast(r.msg || '申请已批准并生成调拨单');
               renderTransfersModule();
               syncAllMapData(false);
+              notifySupplyMapTransferChanged();
             });
           }, '批准并生单');
         });
@@ -5536,6 +5702,9 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     document.documentElement.setAttribute('data-theme', theme);
     try { localStorage.setItem('gs-theme', theme); } catch (e) {}
     syncThemeButton();
+    if (window.GrainShieldDrilldown && typeof window.GrainShieldDrilldown.setTheme === 'function') {
+      window.GrainShieldDrilldown.setTheme(theme);
+    }
   }
 
   themeToggle.addEventListener('click', function () {
@@ -5682,6 +5851,66 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
 
   var elapsed = ((window.performance && window.performance.now) ? window.performance.now() : Date.now()) - bootStart;
   window.setTimeout(finishBoot, Math.max(0, 500 - elapsed));
+
+  window.addEventListener('gs:transfer-created', function (ev) {
+    if (currentUser && authToken) syncAllMapData(false);
+    var detail = ev && ev.detail ? ev.detail : null;
+    if (detail && detail.id) {
+      toast('已生成应急调拨单 ' + fmtOrderCode(detail.id));
+    }
+  });
+})();
+</script>
+<!-- 北粮南运海陆可视化与高德规划台增量挂载 -->
+<script>
+  // 高德 JS API 2.0 密钥配置（若需调用高德搜索/驾车检索等需要安全校验的插件，请同步填写安全密钥）
+  window.GS_AMAP_KEY = window.GS_AMAP_KEY || 'b0053ae304e6231c1e146a1a80c93d4f';
+  window.GS_AMAP_SECURITY_CODE = window.GS_AMAP_SECURITY_CODE || '[你的安全密钥]';
+</script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js" onerror="this.onerror=null;var s=document.createElement('script');s.src='https://registry.npmmirror.com/echarts/5.5.0/files/dist/echarts.min.js';document.head.appendChild(s);"></script>
+<script src="/static/geo/geo_loader.js?v=20261203k"></script>
+<script src="/static/js/map_drilldown.js?v=20261203k"></script>
+<script src="/static/js/amap_planner.js?v=20261203k"></script>
+<script>
+(function mountSupplyChainExtension() {
+  var retries = 0;
+  function tryInit() {
+    if (!window.GrainShieldDrilldown || !window.GrainShieldGeo) return;
+    if (typeof window.echarts === 'undefined') {
+      if (retries < 25) {
+        retries += 1;
+        window.setTimeout(tryInit, 160);
+      }
+      return;
+    }
+    var mapWrapEl = document.getElementById('mapWrap');
+    var mapSvgEl = document.getElementById('mapSvg');
+    if (!mapWrapEl) return;
+    window.GrainShieldDrilldown.init({
+      mapWrapEl: mapWrapEl,
+      getTheme: function () {
+        return document.documentElement.getAttribute('data-theme') === 'night' ? 'night' : 'day';
+      },
+      onOpenPlanner: function (ctx) {
+        if (window.GrainShieldAmapPlanner && typeof window.GrainShieldAmapPlanner.open === 'function') {
+          window.GrainShieldAmapPlanner.open(ctx || {});
+        }
+      }
+    });
+    if (window.GrainShieldDrilldown.getState().initialized && mapSvgEl) {
+      var curMode = document.body.getAttribute('data-map-mode') || 'base';
+      var useSupply = (curMode === 'base' || curMode === 'weather');
+      window.GrainShieldDrilldown.setVisible(useSupply);
+      window.GrainShieldDrilldown.setWeatherMode(curMode === 'weather');
+      mapSvgEl.style.opacity = useSupply ? '0' : '1';
+      mapSvgEl.style.transition = 'opacity .3s ease';
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', tryInit);
+  } else {
+    tryInit();
+  }
 })();
 </script>
 </body>

@@ -250,6 +250,7 @@ def _bootstrap_empty_sqlite(app: Flask) -> None:
 def _ensure_compat_schema(app: Flask) -> None:
     """应用仅执行可重复的增量扩展，不重建或覆盖任何现有业务表；空 SQLite 自动初始化演示库。"""
     from models.business import TransferRequest
+    from models.monitor import RegionRisk, TransportRoute
 
     with app.app_context():
         inspector = inspect(db.engine)
@@ -275,6 +276,28 @@ def _ensure_compat_schema(app: Flask) -> None:
         if not inspector.has_table(TransferRequest.__tablename__):
             TransferRequest.__table__.create(bind=db.engine, checkfirst=True)
             logger.info("已创建转运申请表 t_transfer_request")
+
+        if not inspector.has_table(TransportRoute.__tablename__):
+            TransportRoute.__table__.create(bind=db.engine, checkfirst=True)
+            logger.info("已创建运输干线表 t_transport_route")
+
+        if not inspector.has_table(RegionRisk.__tablename__):
+            RegionRisk.__table__.create(bind=db.engine, checkfirst=True)
+            logger.info("已创建陆域/海域气象风险表 t_region_risk")
+
+        if inspector.has_table("t_transfer_order"):
+            order_columns = {
+                column["name"] for column in inspector.get_columns("t_transfer_order")
+            }
+            if "transport_mode" not in order_columns:
+                with db.engine.begin() as connection:
+                    connection.execute(
+                        text(
+                            "ALTER TABLE t_transfer_order "
+                            "ADD COLUMN transport_mode VARCHAR(20) NOT NULL DEFAULT '自动匹配'"
+                        )
+                    )
+                logger.info("已为 t_transfer_order 增加 transport_mode 运输方式字段")
 
 
 def create_app(

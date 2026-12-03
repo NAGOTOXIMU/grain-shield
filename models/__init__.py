@@ -2,7 +2,9 @@ from extensions import db
 from models.business import AlertRule, RiskAlert, TransferOrder, TransferRequest, Vehicle
 from models.monitor import (
     GrainStock,
+    RegionRisk,
     RoadStatus,
+    TransportRoute,
     Warehouse,
     WarehouseRoad,
     WeatherAlert,
@@ -19,6 +21,8 @@ __all__ = [
     "WeatherAlert",
     "RoadStatus",
     "WarehouseRoad",
+    "TransportRoute",
+    "RegionRisk",
     "AlertRule",
     "RiskAlert",
     "Vehicle",

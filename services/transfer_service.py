@@ -460,6 +460,24 @@ def get_dashboard_overview(
     }
 
 
+def _normalize_transport_mode(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text or text in ("自动", "自动匹配", "auto"):
+        return "自动匹配"
+    alias = {
+        "铁路": "铁路",
+        "货运铁路": "铁路",
+        "海运": "海运",
+        "水运": "海运",
+        "公路": "公路",
+        "高级国道": "公路",
+        "国道": "公路",
+    }
+    if text in alias:
+        return alias[text]
+    raise TransferBusinessError("运输方式仅支持：自动匹配 / 铁路 / 海运 / 公路", code=400)
+
+
 def list_transfer_orders(
     role: str,
     current_warehouse_id: Optional[int],
@@ -467,30 +485,55 @@ def list_transfer_orders(
     warehouse_id: Optional[Any] = None,
     grain_type: Optional[str] = None,
     keyword: Optional[str] = None,
+    transport_mode: Optional[str] = None,
+    direction: Optional[str] = None,
+    from_warehouse_id: Optional[Any] = None,
+    to_warehouse_id: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
-    """查询粮食调拨单列表，wh 角色强制隔离为仅涉及本仓的调拨单。"""
+    """查询粮食调拨单列表，wh 角色强制隔离为仅涉及本仓的调拨单，支持运输方式、起止方向与城市路线检索。"""
+    import re
+
     query = TransferOrder.query
 
     if role == "wh":
         if current_warehouse_id is None:
             return []
-        query = query.filter(
-            or_(
-                TransferOrder.from_warehouse_id == current_warehouse_id,
-                TransferOrder.to_warehouse_id == current_warehouse_id,
+        if direction == "out":
+            query = query.filter(TransferOrder.from_warehouse_id == current_warehouse_id)
+        elif direction == "in":
+            query = query.filter(TransferOrder.to_warehouse_id == current_warehouse_id)
+        else:
+            query = query.filter(
+                or_(
+                    TransferOrder.from_warehouse_id == current_warehouse_id,
+                    TransferOrder.to_warehouse_id == current_warehouse_id,
+                )
             )
-        )
         if warehouse_id is not None and str(warehouse_id).strip():
             req_wh_id = _parse_int(warehouse_id, "warehouse_id")
             if req_wh_id != current_warehouse_id:
                 return []
     elif warehouse_id is not None and str(warehouse_id).strip():
         req_wh_id = _parse_int(warehouse_id, "warehouse_id")
-        query = query.filter(
-            or_(
-                TransferOrder.from_warehouse_id == req_wh_id,
-                TransferOrder.to_warehouse_id == req_wh_id,
+        if direction == "out":
+            query = query.filter(TransferOrder.from_warehouse_id == req_wh_id)
+        elif direction == "in":
+            query = query.filter(TransferOrder.to_warehouse_id == req_wh_id)
+        else:
+            query = query.filter(
+                or_(
+                    TransferOrder.from_warehouse_id == req_wh_id,
+                    TransferOrder.to_warehouse_id == req_wh_id,
+                )
             )
+
+    if from_warehouse_id is not None and str(from_warehouse_id).strip():
+        query = query.filter(
+            TransferOrder.from_warehouse_id == _parse_int(from_warehouse_id, "from_warehouse_id")
+        )
+    if to_warehouse_id is not None and str(to_warehouse_id).strip():
+        query = query.filter(
+            TransferOrder.to_warehouse_id == _parse_int(to_warehouse_id, "to_warehouse_id")
         )
 
     if status and str(status).strip():
@@ -499,12 +542,20 @@ def list_transfer_orders(
     if grain_type and str(grain_type).strip():
         query = query.filter(TransferOrder.grain_type == str(grain_type).strip())
 
+    if transport_mode and str(transport_mode).strip():
+        norm_tm = _normalize_transport_mode(transport_mode)
+        query = query.filter(TransferOrder.transport_mode == norm_tm)
+
     orders = query.order_by(TransferOrder.created_at.desc(), TransferOrder.id.desc()).all()
     formatted = [format_transfer_order(o) for o in orders]
 
     if keyword and str(keyword).strip():
-        kw_tokens = [tok.strip().lower() for tok in str(keyword).strip().split() if tok.strip()]
-        # 仅检索主要相关字段：调用批次号、调出入粮库编号/名称、粮食品种、车牌号
+        kw_tokens = [
+            tok.strip().lower()
+            for tok in re.split(r"[\s,，/]+|->|→|到|至|-", str(keyword).strip())
+            if tok.strip()
+        ]
+        # 检索批次号、起止粮库名/编号/地址、粮食品种、运输方式、车牌号
         formatted = [
             item
             for item in formatted
@@ -518,7 +569,10 @@ def list_transfer_orders(
                         item.get("to_warehouse_code"),
                         item.get("from_warehouse_name"),
                         item.get("to_warehouse_name"),
+                        item.get("from_warehouse_address"),
+                        item.get("to_warehouse_address"),
                         item.get("grain_type"),
+                        item.get("transport_mode"),
                         item.get("vehicle_plate"),
                     )
                     if v
@@ -537,6 +591,7 @@ def create_transfer_order(
     quantity: Any,
     creator_id: int,
     vehicle_id: Any = None,
+    transport_mode: Optional[str] = None,
     role: str = "admin",
     current_warehouse_id: Optional[int] = None,
     commit: bool = True,
@@ -572,6 +627,7 @@ def create_transfer_order(
             )
 
     parsed_vehicle_id = _parse_int(vehicle_id, "车辆ID", required=False)
+    norm_transport_mode = _normalize_transport_mode(transport_mode)
 
     from_wh = db.session.get(Warehouse, from_wh_id)
     if from_wh is None or not from_wh.is_active:
@@ -634,6 +690,7 @@ def create_transfer_order(
             quantity=qty,
             vehicle_id=vehicle.id if vehicle else None,
             status="待执行",
+            transport_mode=norm_transport_mode,
             creator_id=creator_id,
             created_at=now,
         )

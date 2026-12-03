@@ -568,6 +568,7 @@ def approve_transfer_request(request_id: int):
             quantity=transfer_request.quantity,
             creator_id=g.current_user_id,
             vehicle_id=vehicle_id,
+            transport_mode=payload.get("transport_mode"),
             role=g.current_role,
             current_warehouse_id=g.current_warehouse_id,
             commit=False,
@@ -640,6 +641,10 @@ def get_transfers():
             warehouse_id=request.args.get("warehouse_id"),
             grain_type=request.args.get("grain_type"),
             keyword=request.args.get("keyword"),
+            transport_mode=request.args.get("transport_mode"),
+            direction=request.args.get("direction"),
+            from_warehouse_id=request.args.get("from_warehouse_id"),
+            to_warehouse_id=request.args.get("to_warehouse_id"),
         )
     except TransferBusinessError as exc:
         return fail(msg=exc.message, code=exc.code)
@@ -667,6 +672,7 @@ def post_transfer():
             quantity=payload.get("quantity"),
             creator_id=g.current_user_id,
             vehicle_id=payload.get("vehicle_id"),
+            transport_mode=payload.get("transport_mode"),
             role=g.current_role,
             current_warehouse_id=g.current_warehouse_id,
         )
