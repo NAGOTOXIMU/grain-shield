@@ -1155,7 +1155,7 @@
   var amapTipRaf = 0;
   var amapTipPendingEv = null;
   var amapScriptPromise = null;
-  var DIRECT_MUNICIPALITIES = ['北京市', '天津市', '上海市', '重庆市', '香港特别行政区', '澳门特别行政区'];
+  var DIRECT_MUNICIPALITIES = ['北京市', '天津市', '上海市', '重庆市', '香港特别行政区', '澳门特别行政区', '台湾省'];
   var amapRenderToken = 0;
   var chinaGeoCache = null;
   var provinceGeoCache = {};
@@ -3897,6 +3897,13 @@
       global.__gsDdTransferListenerBound = true;
       global.addEventListener('gs:transfer-changed', function () {
         refresh();
+      });
+      global.addEventListener('gs:auth-changed', function () {
+        if (!getUserAnchorWarehouseId() && state.filter.preset === 'my_wh') {
+          state.filter.preset = 'default';
+        }
+        renderFilterPanel();
+        rerenderCurrentView();
       });
     }
     applyVisibility();

@@ -2783,6 +2783,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
     rebuildIndexes();
     refreshMapDOM();
     renderMessagePanel([]);
+    window.dispatchEvent(new CustomEvent('gs:auth-changed', { detail: { user: null } }));
     if (openLoginPanel) requireLogin();
   }
 
@@ -3618,6 +3619,7 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
       updateAuthUI();
       loginPwd.value = '';
       toast('登录成功，欢迎你，' + currentUser.name);
+      window.dispatchEvent(new CustomEvent('gs:auth-changed', { detail: { user: currentUser } }));
       syncAllMapData(true);
       startPolling();
     }).catch(function (err) {
@@ -5868,9 +5870,9 @@ window.__MAP_DATA__ = {"viewBox":"0 0 1000 700","projection":{"scale":566.825763
   window.GS_AMAP_SECURITY_CODE = window.GS_AMAP_SECURITY_CODE || '[你的安全密钥]';
 </script>
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js" onerror="this.onerror=null;var s=document.createElement('script');s.src='https://registry.npmmirror.com/echarts/5.5.0/files/dist/echarts.min.js';document.head.appendChild(s);"></script>
-<script src="/static/geo/geo_loader.js?v=20261203m"></script>
-<script src="/static/js/map_drilldown.js?v=20261203m"></script>
-<script src="/static/js/amap_planner.js?v=20261203m"></script>
+<script src="/static/geo/geo_loader.js?v=20261203n"></script>
+<script src="/static/js/map_drilldown.js?v=20261203n"></script>
+<script src="/static/js/amap_planner.js?v=20261203n"></script>
 <script>
 (function mountSupplyChainExtension() {
   var retries = 0;

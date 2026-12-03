@@ -1600,27 +1600,58 @@
       }
     }
 
-    // Background network routes
+    // Background network & transfer routes (支持中英文 mode、逐段局部标红与选中高亮)
+    function normVecMode(raw) {
+      var s = String(raw || '').trim();
+      var u = s.toUpperCase();
+      if (s.indexOf('海') !== -1 || u === 'SEA') return 'SEA';
+      if (s.indexOf('公') !== -1 || u === 'ROAD' || u === 'HIGHWAY') return 'ROAD';
+      return 'RAIL';
+    }
     var routes = (state.mapData && Array.isArray(state.mapData.routes)) ? state.mapData.routes : [];
     var routeSvg = [];
     for (var k = 0; k < routes.length; k++) {
       var rt = routes[k];
       if (!rt) continue;
-      var mode = String(rt.mode || '').toUpperCase();
-      if (mode === 'SEA' && !state.layers.seaRoutes) continue;
-      if (mode === 'RAIL' && !state.layers.rail) continue;
-      if (mode === 'ROAD' && !state.layers.road) continue;
+      var mode = normVecMode(rt.mode);
+      var isTr = !!rt.is_transfer_order;
+      var segs = (Array.isArray(rt.segments) && rt.segments.length)
+        ? rt.segments
+        : [{ status: rt.status, path_coords: rt.path_coords }];
 
-      var rd = coordsToPolylinePath(rt.path_coords);
-      if (!rd) continue;
-      var isBlocked = String(rt.status || '').toUpperCase() === 'BLOCKED';
-      var rColor = isBlocked ? '#dc2626' : (mode === 'SEA' ? (night ? '#38bdf8' : '#0284c7') : (mode === 'ROAD' ? '#d97706' : (night ? '#2dd4bf' : '#0f766e')));
-      var rWidth = isBlocked ? 2.6 : 1.5;
-      var rOpacity = isBlocked ? 0.82 : 0.45;
-      var rDash = mode === 'SEA' ? '5 4' : 'none';
-      routeSvg.push(
-        '<path d="' + rd + '" fill="none" stroke="' + rColor + '" stroke-width="' + rWidth + '" stroke-opacity="' + rOpacity + '" stroke-dasharray="' + rDash + '" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" data-tip-type="route" data-route-idx="' + k + '" style="cursor:pointer;" />'
-      );
+      for (var sIdx = 0; sIdx < segs.length; sIdx++) {
+        var seg = segs[sIdx];
+        var rd = coordsToPolylinePath(seg.path_coords);
+        if (!rd) continue;
+        var segBlocked = String(seg.status || '').toUpperCase() === 'BLOCKED';
+        if (!segBlocked) {
+          if (isTr && !state.layers.transfers) continue;
+          if (!isTr && mode === 'SEA' && !state.layers.seaRoutes) continue;
+          if (!isTr && mode === 'RAIL' && !state.layers.rail) continue;
+          if (!isTr && mode === 'ROAD' && !state.layers.road) continue;
+        }
+        var rColor = segBlocked
+          ? '#dc2626'
+          : (isTr ? '#10b981' : (mode === 'SEA' ? (night ? '#38bdf8' : '#0284c7') : (mode === 'ROAD' ? '#d97706' : (night ? '#94a3b8' : '#334155'))));
+        var rWidth = segBlocked ? 2.8 : (isTr ? 2.4 : 1.6);
+        var rOpacity = segBlocked ? 0.92 : (isTr ? 0.88 : 0.65);
+        var rDash = mode === 'SEA' ? '5 4' : (isTr && rt.order_status !== '运输中' ? '6 4' : 'none');
+        routeSvg.push(
+          '<path d="' + rd + '" fill="none" stroke="' + rColor + '" stroke-width="' + rWidth + '" stroke-opacity="' + rOpacity + '" stroke-dasharray="' + rDash + '" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" data-tip-type="route" data-route-idx="' + k + '" style="cursor:pointer;" />'
+        );
+      }
+    }
+    if (state.routeSearch && state.routeSearch.pickedRoute) {
+      var pr = state.routeSearch.pickedRoute;
+      var pSegs = (Array.isArray(pr.segments) && pr.segments.length) ? pr.segments : [{ status: pr.status, path_coords: pr.path_coords }];
+      for (var ps = 0; ps < pSegs.length; ps++) {
+        var pPath = coordsToPolylinePath(pSegs[ps].path_coords);
+        if (!pPath) continue;
+        var pBlk = String(pSegs[ps].status || '').toUpperCase() === 'BLOCKED';
+        routeSvg.push(
+          '<path d="' + pPath + '" fill="none" stroke="' + (pBlk ? '#dc2626' : '#0ea5e9') + '" stroke-width="4.2" stroke-opacity="0.95" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />'
+        );
+      }
     }
 
     // Highlighted Original Plan vs Recommended Plan

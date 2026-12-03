@@ -244,7 +244,68 @@ def _bootstrap_empty_sqlite(app: Flask) -> None:
         AuditLog(user_id=1, username="admin", role="admin", action="初始化本地演示库", endpoint="SYSTEM", params="{}", result="code=200, msg=success", created_at=now)
     )
     db.session.commit()
-    logger.info("检测到全新空 SQLite 数据库，已自动建表并写入演示数据（admin/dispatch/wh）")
+    _seed_supply_chain_defaults_if_empty(app)
+    logger.info("检测到全新空 SQLite 数据库，已自动建表并写入演示数据（admin/dispatch/wh + 北粮南运干线与风险面）")
+
+
+def _seed_supply_chain_defaults_if_empty(app: Flask) -> None:
+    """
+    当 t_transport_route 或 t_region_risk 为空时（全新冷启动或旧库升级），
+    从 init.sql 中幂等导入北粮南运示范港口/产区粮仓、19 条海陆干线与 30 条气象风险记录。
+    """
+    import re
+    from models.monitor import RegionRisk, TransportRoute, Warehouse
+
+    need_routes = TransportRoute.query.first() is None
+    need_risks = RegionRisk.query.first() is None
+    need_hubs = Warehouse.query.filter(Warehouse.id.in_((10, 11, 12, 13))).first() is None
+    if not (need_routes or need_risks or need_hubs):
+        return
+
+    init_sql_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "init.sql")
+    if not os.path.isfile(init_sql_path):
+        return
+
+    try:
+        with open(init_sql_path, "r", encoding="utf-8") as fp:
+            raw_sql = fp.read()
+    except OSError as exc:
+        logger.warning("读取 init.sql 失败，跳过供应链演示数据补灌: %s", exc)
+        return
+
+    # 按分号拆出目标表的 INSERT 语句（去除纯注释行）
+    cleaned_lines = [
+        line for line in raw_sql.splitlines() if not line.lstrip().startswith("--")
+    ]
+    statements = [s.strip() for s in "\n".join(cleaned_lines).split(";") if s.strip()]
+
+    target_patterns = []
+    if need_hubs:
+        target_patterns.append(r"^INSERT\s+INTO\s+`?t_warehouse`?\b[\s\S]*\b10\s*,")
+        target_patterns.append(r"^INSERT\s+INTO\s+`?t_grain_stock`?\b[\s\S]*\b10\s*,")
+    if need_routes:
+        target_patterns.append(r"^INSERT\s+INTO\s+`?t_transport_route`?\b")
+    if need_risks:
+        target_patterns.append(r"^INSERT\s+INTO\s+`?t_region_risk`?\b")
+
+    executed = 0
+    try:
+        with db.engine.begin() as conn:
+            for stmt in statements:
+                if any(re.search(pat, stmt, re.IGNORECASE) for pat in target_patterns):
+                    sqlite_stmt = re.sub(
+                        r"^INSERT\s+INTO\b",
+                        "INSERT OR IGNORE INTO",
+                        stmt,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+                    conn.exec_driver_sql(sqlite_stmt)
+                    executed += 1
+        if executed:
+            logger.info("已自动幂等补灌北粮南运供应链基础数据（执行 %d 条 SQL）", executed)
+    except Exception as exc:
+        logger.warning("补灌供应链基础数据失败: %s", exc)
 
 
 def _ensure_compat_schema(app: Flask) -> None:
@@ -298,6 +359,9 @@ def _ensure_compat_schema(app: Flask) -> None:
                         )
                     )
                 logger.info("已为 t_transfer_order 增加 transport_mode 运输方式字段")
+
+        if db.engine.dialect.name == "sqlite":
+            _seed_supply_chain_defaults_if_empty(app)
 
 
 def create_app(
